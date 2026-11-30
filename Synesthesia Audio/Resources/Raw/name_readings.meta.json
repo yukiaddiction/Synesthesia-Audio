@@ -1,10 +1,10 @@
 {
-  "created": "2026-11-26",
-  "count": 238244,
-  "entries": 743692,
-  "candidates": 315702,
-  "compressedBytes": 1442507,
-  "rawBytes": 3935248,
-  "sha256": "5cc585677930f5c511e26682b321d6e00d76878a852d75bd76fcc5a9b96a9463",
+  "created": "2026-11-30",
+  "count": 238243,
+  "entries": 743690,
+  "candidates": 315700,
+  "compressedBytes": 1442489,
+  "rawBytes": 3935214,
+  "sha256": "03f518b34e70940482b25bb4c10eb5ae2e608e80938bea999a5810246a2436b0",
   "ipadicSha256": "4cba5b4ed1a17815db4f58e27185f74cbf6e982927bd0c2baaabb4372568e43e"
 }
