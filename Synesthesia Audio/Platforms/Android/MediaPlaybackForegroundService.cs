@@ -5,6 +5,7 @@ using Android.OS;
 using Android.Runtime;
 using AndroidX.Core.App;
 using Microsoft.Extensions.Logging;
+using Microsoft.Maui.ApplicationModel;
 
 namespace Synesthesia_Audio.Platforms.Android;
 
@@ -19,6 +20,9 @@ public class MediaPlaybackForegroundService : Service
 {
     private const string CHANNEL_ID = "synesthesia_media_channel";
     private const int NOTIFICATION_ID = 1001;
+    private const string ActionPrevious = "com.yukiaddiction.synesthesiaaudio.action.PREVIOUS";
+    private const string ActionPlayPause = "com.yukiaddiction.synesthesiaaudio.action.PLAY_PAUSE";
+    private const string ActionNext = "com.yukiaddiction.synesthesiaaudio.action.NEXT";
 
     private static string _lastTitle = "Synesthesia Audio";
     private static string _lastArtist = "Audio Player";
@@ -43,6 +47,11 @@ public class MediaPlaybackForegroundService : Service
     {
         try
         {
+            if (HandleTransportAction(intent?.Action))
+            {
+                return StartCommandResult.NotSticky;
+            }
+
             CreateNotificationChannel();
 
             if (intent != null)
@@ -61,49 +70,8 @@ public class MediaPlaybackForegroundService : Service
 
             Current = this;
 
-            var context = global::Android.App.Application.Context;
-            var pendingIntent = AndroidNotificationHelper.BuildContentIntent(context, _lastAlbumFolderPath);
-
-            var builder = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .SetContentTitle(_lastTitle)
-                .SetContentText(_lastArtist)
-                .SetSmallIcon(Resource.Mipmap.appicon)
-                .SetContentIntent(pendingIntent)
-                .SetOngoing(true)
-                .SetPriority(NotificationCompat.PriorityDefault);
-
-            try
-            {
-                var audioService = IPlatformApplication.Current?.Services?.GetService<Synesthesia_Audio.Services.AudioService>();
-                var coverPath = audioService?.CurrentTrack?.CoverImagePath;
-                var bitmap = LoadArtworkBitmap(coverPath);
-                if (bitmap != null)
-                {
-                    builder.SetLargeIcon(bitmap);
-                }
-            }
-            catch (System.Exception ex)
-            {
-                FileLog31288.Logger.LogWarning(ex, "Notification artwork load failed");
-            }
-
-            var session = MediaSessionHelper.CurrentSession;
-            if (session != null)
-            {
-                try
-                {
-                    var mediaStyle = new global::AndroidX.Media.App.NotificationCompat.MediaStyle()
-                        .SetMediaSession(session.SessionToken);
-                    builder.SetStyle(mediaStyle);
-                }
-                catch (System.Exception ex)
-                {
-                    FileLog31288.Logger.LogWarning(ex, "ForegroundService: media session token unavailable, clearing stale session");
-                    MediaSessionHelper.CurrentSession = null;
-                }
-            }
-
-            StartForeground(NOTIFICATION_ID, builder.Build());
+            var audioService = IPlatformApplication.Current?.Services?.GetService<Synesthesia_Audio.Services.AudioService>();
+            StartForeground(NOTIFICATION_ID, BuildNotification(isPlaying: audioService?.IsPlaying ?? true));
         }
         catch (System.Exception ex)
         {
@@ -124,8 +92,34 @@ public class MediaPlaybackForegroundService : Service
         return StartCommandResult.NotSticky;
     }
 
+    private static bool HandleTransportAction(string? action)
+    {
+        if (string.IsNullOrEmpty(action)) return false;
+
+        Action<Synesthesia_Audio.Services.AudioService>? handler = action switch
+        {
+            ActionPrevious => static a => a.PreviousTrack(),
+            ActionPlayPause => static a => a.TogglePlayPause(),
+            ActionNext => static a => a.NextTrack(),
+            _ => null
+        };
+
+        if (handler == null) return false;
+
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            var audioService = IPlatformApplication.Current?.Services?.GetService<Synesthesia_Audio.Services.AudioService>();
+            if (audioService != null) handler(audioService);
+        });
+
+        return true;
+    }
+
     public override void OnDestroy()
     {
+        if (ReferenceEquals(Current, this))
+            Current = null;
+
         try
         {
             if (Build.VERSION.SdkInt >= BuildVersionCodes.N)
@@ -159,7 +153,18 @@ public class MediaPlaybackForegroundService : Service
         AndroidNotificationHelper.CreateChannel(
             this, CHANNEL_ID, "Media Playback", "Ongoing playback service to keep audio playing in background");
 
-    private void PromoteFromBackground()
+    private PendingIntent? BuildActionPendingIntent(string action, int requestCode)
+    {
+        var intent = new Intent(this, typeof(MediaPlaybackForegroundService));
+        intent.SetAction(action);
+        return PendingIntent.GetService(
+            this,
+            requestCode,
+            intent,
+            PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+    }
+
+    private Notification BuildNotification(bool isPlaying)
     {
         var context = global::Android.App.Application.Context;
         var pendingIntent = AndroidNotificationHelper.BuildContentIntent(context, _lastAlbumFolderPath);
@@ -169,28 +174,80 @@ public class MediaPlaybackForegroundService : Service
             .SetContentText(_lastArtist)
             .SetSmallIcon(Resource.Mipmap.appicon)
             .SetContentIntent(pendingIntent)
-            .SetOngoing(true)
+            .SetOngoing(isPlaying)
+            .SetVisibility(NotificationCompat.VisibilityPublic)
             .SetPriority(NotificationCompat.PriorityDefault);
 
-        var bitmap = LoadArtworkBitmap(_cachedArtworkPath);
-        if (bitmap != null) builder.SetLargeIcon(bitmap);
+        try
+        {
+            var audioService = IPlatformApplication.Current?.Services?.GetService<Synesthesia_Audio.Services.AudioService>();
+            var coverPath = audioService?.CurrentTrack?.CoverImagePath;
+            if (string.IsNullOrEmpty(coverPath)) coverPath = _cachedArtworkPath;
+            var bitmap = LoadArtworkBitmap(coverPath);
+            if (bitmap != null)
+            {
+                builder.SetLargeIcon(bitmap);
+            }
+        }
+        catch (System.Exception ex)
+        {
+            FileLog31288.Logger.LogWarning(ex, "Notification artwork load failed");
+        }
+
+        builder.AddAction(
+            global::Android.Resource.Drawable.IcMediaPrevious,
+            "Previous",
+            BuildActionPendingIntent(ActionPrevious, 101));
+
+        builder.AddAction(
+            isPlaying ? global::Android.Resource.Drawable.IcMediaPause : global::Android.Resource.Drawable.IcMediaPlay,
+            isPlaying ? "Pause" : "Play",
+            BuildActionPendingIntent(ActionPlayPause, 102));
+
+        builder.AddAction(
+            global::Android.Resource.Drawable.IcMediaNext,
+            "Next",
+            BuildActionPendingIntent(ActionNext, 103));
 
         var session = MediaSessionHelper.CurrentSession;
         if (session != null)
         {
             try
             {
-                builder.SetStyle(new global::AndroidX.Media.App.NotificationCompat.MediaStyle()
-                    .SetMediaSession(session.SessionToken));
+                var mediaStyle = new global::AndroidX.Media.App.NotificationCompat.MediaStyle()
+                    .SetMediaSession(session.SessionToken)
+                    .SetShowActionsInCompactView(0, 1, 2);
+                builder.SetStyle(mediaStyle);
             }
             catch (System.Exception ex)
             {
-                FileLog31288.Logger
-                    .LogDebug(ex, "ForegroundService: media session unavailable while promoting");
+                FileLog31288.Logger.LogWarning(ex, "ForegroundService: media session token unavailable, clearing stale session");
+                MediaSessionHelper.CurrentSession = null;
             }
         }
 
-        StartForeground(NOTIFICATION_ID, builder.Build());
+        return builder.Build();
+    }
+
+    private void PromoteFromBackground()
+    {
+        StartForeground(NOTIFICATION_ID, BuildNotification(isPlaying: true));
+    }
+
+    public static void RefreshNotification(bool isPlaying)
+    {
+        try
+        {
+            var service = Current;
+            if (service == null) return;
+
+            var manager = (NotificationManager?)service.GetSystemService(NotificationService);
+            manager?.Notify(NOTIFICATION_ID, service.BuildNotification(isPlaying));
+        }
+        catch (System.Exception ex)
+        {
+            FileLog31288.Logger.LogDebug(ex, "ForegroundService: refresh notification failed");
+        }
     }
 
     /// <summary>

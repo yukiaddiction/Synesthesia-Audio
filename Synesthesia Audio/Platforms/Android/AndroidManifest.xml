@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+		  xmlns:tools="http://schemas.android.com/tools">
 	<!-- Backup is off unless exclusions exist: Android's auto-backup would copy the encrypted credential
 	     container, the session file and the logs off the device, where they are outside the DPAPI boundary
 	     that protects them (SEC-m-01). -->
@@ -19,6 +20,13 @@
 		<service android:name=".Platforms.Android.ScanForegroundService"
 				 android:foregroundServiceType="dataSync"
 				 android:exported="false" />
+		<!-- Disable CommunityToolkit.Maui.MediaElement's internal foreground service so it does not
+		     call RequestAudioFocus(null, ...) and steal focus from AudioFocusHelper, nor post a
+		     duplicate media notification. -->
+		<service android:name="communityToolkit.maui.media.services"
+				 android:enabled="false"
+				 android:exported="false"
+				 tools:replace="android:enabled" />
 	</application>
 	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 	<uses-permission android:name="android.permission.INTERNET" />

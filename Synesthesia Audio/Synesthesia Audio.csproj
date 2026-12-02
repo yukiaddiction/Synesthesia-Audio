@@ -42,9 +42,12 @@
 		     key can be configured, and secrets persist again on unpackaged Windows.
 		     2.3.0: minor - voice actor and circle names are romanised locally from a bundled EDRDG
 		     JMnedict table instead of being mangled or machine-translated, the name data refreshes
-		     itself and is attributed in a new About & Sources screen. -->
-		<ApplicationDisplayVersion>2.3.0</ApplicationDisplayVersion>
-		<ApplicationVersion>7</ApplicationVersion>
+		     itself and is attributed in a new About & Sources screen.
+		     2.3.1: patch - disable CommunityToolkit MediaElement's internal Android foreground
+		     service so it no longer steals audio focus from AudioFocusHelper and pauses in-app
+		     playback, and complete the app's own MediaSession/notification controls. -->
+		<ApplicationDisplayVersion>2.3.1</ApplicationDisplayVersion>
+		<ApplicationVersion>8</ApplicationVersion>
 
 		<!-- To develop, package, and publish an app to the Microsoft Store, see: https://aka.ms/MauiTemplateUnpackaged -->
 		<WindowsPackageType>None</WindowsPackageType>

@@ -6,8 +6,8 @@ public class DefaultAudioPlatformService : IAudioPlatformService
 {
     public void OnPlayStarted(MediaElement mediaElement) { }
     public void OnAlbumChanged(string albumFolderPath) { }
-    public void OnPlaybackStateChanged(bool isPlaying, string? trackTitle, string albumFolderPath) { }
-    public void OnMediaOpened(string? trackTitle, string albumFolderPath) { }
+    public void OnPlaybackStateChanged(bool isPlaying, string? trackTitle, string albumFolderPath, long positionMs = 0) { }
+    public void OnMediaOpened(string? trackTitle, string? artist, string albumFolderPath, long durationMs = 0, string? coverPath = null) { }
     public void OnPlaybackStopped() { }
 
     // Desktop and Apple platforms grant focus implicitly with the audio session.

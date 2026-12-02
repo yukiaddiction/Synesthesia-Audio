@@ -23,11 +23,14 @@ public class AndroidAudioPlatformService : IAudioPlatformService
         Platforms.Android.MediaSessionHelper.UpdateSessionActivityIntent(albumFolderPath);
     }
 
-    public void OnPlaybackStateChanged(bool isPlaying, string? trackTitle, string albumFolderPath)
+    public void OnPlaybackStateChanged(bool isPlaying, string? trackTitle, string albumFolderPath, long positionMs = 0)
     {
+        if (isPlaying)
+            Platforms.Android.AndroidMediaSession.EnsureSession();
+
         // Our session carries the transport state; otherwise the notification shows the wrong play/pause and headset
         // buttons act on a session that thinks it is stopped.
-        Platforms.Android.MediaSessionHelper.UpdatePlaybackState(isPlaying, 0);
+        Platforms.Android.MediaSessionHelper.UpdatePlaybackState(isPlaying, positionMs);
 
         if (isPlaying)
         {
@@ -40,15 +43,23 @@ public class AndroidAudioPlatformService : IAudioPlatformService
         {
             Platforms.Android.WakeLockHelper.Release();
 
-            // A paused player should not hold an unremovable notification.
+            // Refresh the Play action icon before detaching so a paused notification stays accurate and swipeable.
+            Platforms.Android.MediaPlaybackForegroundService.RefreshNotification(isPlaying: false);
             Platforms.Android.MediaPlaybackForegroundService.DemoteToBackground();
         }
     }
 
-    public void OnMediaOpened(string? trackTitle, string albumFolderPath)
+    public void OnMediaOpened(string? trackTitle, string? artist, string albumFolderPath, long durationMs = 0, string? coverPath = null)
     {
-        if (trackTitle != null)
-            Platforms.Android.MediaPlaybackForegroundService.StartPlaybackService(trackTitle, "Synesthesia Audio", albumFolderPath);
+        if (trackTitle == null) return;
+
+        var resolvedArtist = string.IsNullOrWhiteSpace(artist) ? AppConstants.DefaultArtist : artist;
+
+        // Ensure the session exists before starting the foreground service so the first track's notification binds MediaStyle immediately.
+        Platforms.Android.AndroidMediaSession.EnsureSession();
+        Platforms.Android.MediaSessionHelper.UpdateMetadata(trackTitle, resolvedArtist, durationMs, artwork: null);
+        Platforms.Android.MediaPlaybackForegroundService.UpdateNotification();
+        Platforms.Android.MediaPlaybackForegroundService.StartPlaybackService(trackTitle, resolvedArtist, albumFolderPath);
     }
 
     public void OnPlaybackStopped()

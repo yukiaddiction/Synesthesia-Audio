@@ -233,7 +233,16 @@ public partial class AudioService : ObservableObject, IDisposable
         if (me is null || Duration.TotalSeconds <= 0)
             return;
 
-        var target = Position + delta;
+        SeekTo(Position + delta);
+    }
+
+    public void SeekTo(TimeSpan position)
+    {
+        var me = _mediaElement;
+        if (me is null || Duration.TotalSeconds <= 0)
+            return;
+
+        var target = position;
         if (target < TimeSpan.Zero) target = TimeSpan.Zero;
         if (target > Duration) target = Duration;
 
@@ -241,6 +250,7 @@ public partial class AudioService : ObservableObject, IDisposable
         Position = target;
         me.SeekTo(target);
         if (wasPlaying) me.Play();
+        _platformService.OnPlaybackStateChanged(IsPlaying, CurrentTrack?.Title, _currentAlbumFolderPath, (long)target.TotalMilliseconds);
     }
 
     public bool IsVideoOverlayVisible => IsVideoTrack && IsVideoVisible && IsPlaying;
@@ -302,6 +312,7 @@ public partial class AudioService : ObservableObject, IDisposable
 
             // Only after the seek completes, or playback resumes at the old position.
             if (wasPlaying) me.Play();
+            _platformService.OnPlaybackStateChanged(IsPlaying, CurrentTrack?.Title, _currentAlbumFolderPath, (long)SeekPosition.TotalMilliseconds);
         }
         catch (Exception ex)
         {
@@ -909,7 +920,7 @@ _sessionService.SaveAsync(dto).FireAndForget(ex => _logger.LogWarning(ex, "Backg
     {
         IsPlaying = e.NewState == MediaElementState.Playing;
         IsBuffering = e.NewState == MediaElementState.Buffering || e.NewState == MediaElementState.Opening;
-        _platformService.OnPlaybackStateChanged(IsPlaying, CurrentTrack?.Title, _currentAlbumFolderPath);
+        _platformService.OnPlaybackStateChanged(IsPlaying, CurrentTrack?.Title, _currentAlbumFolderPath, (long)Position.TotalMilliseconds);
 
         if (e.NewState == MediaElementState.Stopped)
         {
@@ -947,6 +958,14 @@ _sessionService.SaveAsync(dto).FireAndForget(ex => _logger.LogWarning(ex, "Backg
             if (me == null) return;
             Duration = me.Duration;
 
+            var displayTitle = !string.IsNullOrWhiteSpace(CurrentTrack?.TranslatedTitle)
+                ? CurrentTrack.TranslatedTitle
+                : CurrentTrack?.Title;
+            var displayArtist = !string.IsNullOrWhiteSpace(CurrentTrack?.VoiceActors)
+                ? CurrentTrack.VoiceActors
+                : AppConstants.DefaultArtist;
+            var durationMs = (long)Math.Max(0, Duration.TotalMilliseconds);
+
             if (_isRestoringSession)
             {
                 _isRestoringSession = false;
@@ -960,11 +979,11 @@ _sessionService.SaveAsync(dto).FireAndForget(ex => _logger.LogWarning(ex, "Backg
                 }
                 _logger.LogInformation("OnMediaOpened — pausing for session restore");
                 me.Pause();
-                _platformService.OnMediaOpened(CurrentTrack?.Title, _currentAlbumFolderPath);
+                _platformService.OnMediaOpened(displayTitle, displayArtist, _currentAlbumFolderPath, durationMs, CurrentTrack?.CoverImagePath);
             }
             else
             {
-                _platformService.OnMediaOpened(CurrentTrack?.Title, _currentAlbumFolderPath);
+                _platformService.OnMediaOpened(displayTitle, displayArtist, _currentAlbumFolderPath, durationMs, CurrentTrack?.CoverImagePath);
             }
         }
         catch (Exception ex)

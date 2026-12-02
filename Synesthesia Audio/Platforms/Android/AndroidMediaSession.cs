@@ -2,6 +2,7 @@ using Android.Content;
 using Android.Support.V4.Media;
 using Android.Support.V4.Media.Session;
 using Microsoft.Extensions.Logging;
+using Microsoft.Maui.ApplicationModel;
 using Synesthesia_Audio.Services.Logging;
 
 namespace Synesthesia_Audio.Platforms.Android;
@@ -28,7 +29,11 @@ internal static class AndroidMediaSession
 
     internal static MediaSessionCompat EnsureSession()
     {
-        if (_session != null) return _session;
+        if (_session != null)
+        {
+            if (!_session.Active) _session.Active = true;
+            return _session;
+        }
 
         var context = global::Android.App.Application.Context;
         var session = new MediaSessionCompat(context, Tag);
@@ -132,47 +137,50 @@ internal static class AndroidMediaSession
         private static Services.AudioService? Audio =>
             IPlatformApplication.Current?.Services?.GetService<Services.AudioService>();
 
+        private static void OnUi(Action<Services.AudioService> action)
+        {
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                var audio = Audio;
+                if (audio != null) action(audio);
+            });
+        }
+
         public override void OnPlay()
         {
             base.OnPlay();
-            Audio?.Play();
+            OnUi(static audio => audio.Play());
         }
 
         public override void OnPause()
         {
             base.OnPause();
-            Audio?.Pause();
+            OnUi(static audio => audio.Pause());
         }
 
         public override void OnStop()
         {
             base.OnStop();
-            Audio?.Pause();
+            OnUi(static audio => audio.Pause());
         }
 
         public override void OnSkipToNext()
         {
             base.OnSkipToNext();
-            Audio?.PlayNext();
+            OnUi(static audio => audio.PlayNext());
         }
 
         public override void OnSkipToPrevious()
         {
             base.OnSkipToPrevious();
-            Audio?.PreviousTrack();
+            OnUi(static audio => audio.PreviousTrack());
         }
 
         public override void OnSeekTo(long positionMs)
         {
             base.OnSeekTo(positionMs);
-
-            var audio = Audio;
-            if (audio == null) return;
-
-            // Same set-then-commit path the on-screen slider uses; ms to seconds.
-            audio.SeekProgress = Math.Clamp(positionMs, 0, long.MaxValue) / 1000.0;
-            if (audio.EndSeekCommand.CanExecute(null))
-                audio.EndSeekCommand.Execute(null);
+            var target = TimeSpan.FromMilliseconds(Math.Max(0, positionMs));
+            OnUi(audio => audio.SeekTo(target));
         }
     }
 }
