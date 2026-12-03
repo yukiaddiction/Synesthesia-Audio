@@ -6,13 +6,13 @@
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap rescap">
 
-  <Identity Name="maui-package-name-placeholder" Publisher="CN=User Name" Version="0.0.0.0" />
+  <Identity Name="com.yukiaddiction.synesthesiaaudio" Publisher="CN=SynesthesiaAudio" Version="2.4.0.0" />
 
   <mp:PhoneIdentity PhoneProductId="55B19B72-77BD-453C-A9D5-8A87BBE61D98" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 
   <Properties>
     <DisplayName>$placeholder$</DisplayName>
-    <PublisherDisplayName>User Name</PublisherDisplayName>
+    <PublisherDisplayName>Synesthesia Audio</PublisherDisplayName>
     <Logo>$placeholder$.png</Logo>
   </Properties>
 

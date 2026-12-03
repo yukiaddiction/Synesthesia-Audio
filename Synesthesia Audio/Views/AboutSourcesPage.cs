@@ -62,19 +62,29 @@ public sealed class AboutSourcesPage : ContentPage
 
         stack.Add(notices);
 
-        // Shown as a bare modal with no navigation bar, and desktop has no back gesture, so this is the only way out.
+        // Keep Done pinned outside the ScrollView so users never have to scroll past all notices to close the modal.
         var doneButton = new Button
         {
             Text = "Done",
-            Margin = new Thickness(0, AppLayout.SpacingLarge, 0, 0)
+            Margin = new Thickness(AppLayout.StandardPadding.Left, AppLayout.SpacingMedium, AppLayout.StandardPadding.Right, AppLayout.StandardPadding.Bottom)
         }
         .AppThemeBinding(Button.BackgroundColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
         .AppThemeBinding(Button.TextColorProperty, Colors.White, AppColors.BackgroundDark);
 
         doneButton.Clicked += async (_, _) => await CloseAsync();
-        stack.Add(doneButton);
 
-        Content = new ScrollView { Content = stack };
+        var layout = new Grid
+        {
+            RowDefinitions =
+            {
+                new RowDefinition(GridLength.Star),
+                new RowDefinition(GridLength.Auto)
+            }
+        };
+        layout.Add(new ScrollView { Content = stack }, 0, 0);
+        layout.Add(doneButton, 0, 1);
+
+        Content = layout;
 
         _ = LoadNoticesAsync(notices);
     }

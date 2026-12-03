@@ -11,15 +11,20 @@ public partial class LogViewerViewModel : BaseViewModel
     private readonly LogService _logService;
     private readonly IDialogService _dialog;
     private bool _showingAll;
-    private string _logContent = string.Empty;
+    private List<string> _allLines = new();
 
-    /// <summary>Split into lines so a virtualised CollectionView can show a huge log without laying it all out at once.</summary>
     public ObservableCollection<string> LogLines { get; } = new();
-
-    public string LogContent => _logContent;
 
     [ObservableProperty]
     private string _modeLabel = "Last 500 lines (tap for all)";
+
+    [ObservableProperty]
+    private string _searchText = string.Empty;
+
+    [ObservableProperty]
+    private string _selectedLevel = "All";
+
+    public static readonly string[] LevelOptions = { "All", "Error", "Warning", "Info" };
 
     public LogViewerViewModel(LogService logService, IDialogService dialogService)
     {
@@ -28,25 +33,62 @@ public partial class LogViewerViewModel : BaseViewModel
         Title = "Application Logs";
     }
 
-    // Updates text and lines together so they can never disagree.
+    partial void OnSearchTextChanged(string value) => ApplyFilter();
+    partial void OnSelectedLevelChanged(string value) => ApplyFilter();
+
     private void SetLogContent(string content)
     {
-        _logContent = content ?? string.Empty;
-        OnPropertyChanged(nameof(LogContent));
+        var text = content ?? string.Empty;
+        _allLines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        ApplyFilter();
+    }
 
-        LogLines.Clear();
-        foreach (var line in _logContent.Split('\n'))
-            LogLines.Add(line.TrimEnd('\r'));
+    private void ApplyFilter()
+    {
+        IEnumerable<string> filtered = _allLines;
+
+        if (!string.Equals(SelectedLevel, "All", StringComparison.OrdinalIgnoreCase))
+        {
+            var marker = SelectedLevel switch
+            {
+                "Error" => "[ERR",
+                "Warning" => "[WRN",
+                "Info" => "[INF",
+                _ => string.Empty
+            };
+            if (marker.Length > 0)
+            {
+                filtered = filtered.Where(l =>
+                    l.Contains(marker, StringComparison.OrdinalIgnoreCase) ||
+                    l.Contains(SelectedLevel, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(SearchText))
+        {
+            var q = SearchText.Trim();
+            filtered = filtered.Where(l => l.Contains(q, StringComparison.OrdinalIgnoreCase));
+        }
+
+        var result = filtered.ToList();
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            LogLines.Clear();
+            foreach (var line in result)
+                LogLines.Add(line);
+        });
     }
 
     public async Task LoadTailAsync()
     {
+        if (IsBusy) return;
         IsBusy = true;
         try
         {
+            var content = await _logService.ReadTailAsync(500);
             _showingAll = false;
             ModeLabel = "Last 500 lines (tap for all)";
-            SetLogContent(await _logService.ReadTailAsync(500));
+            SetLogContent(content);
         }
         finally
         {
@@ -57,18 +99,23 @@ public partial class LogViewerViewModel : BaseViewModel
     [RelayCommand]
     private async Task ToggleModeAsync()
     {
+        if (IsBusy) return;
         IsBusy = true;
         try
         {
             if (_showingAll)
             {
-                await LoadTailAsync();
+                var content = await _logService.ReadTailAsync(500);
+                _showingAll = false;
+                ModeLabel = "Last 500 lines (tap for all)";
+                SetLogContent(content);
             }
             else
             {
+                var content = await _logService.ReadAllLogsAsync();
                 _showingAll = true;
                 ModeLabel = "Showing all logs (tap for recent)";
-                SetLogContent(await _logService.ReadAllLogsAsync());
+                SetLogContent(content);
             }
         }
         finally
@@ -80,34 +127,51 @@ public partial class LogViewerViewModel : BaseViewModel
     [RelayCommand]
     private async Task RefreshAsync()
     {
-        if (_showingAll)
+        if (IsBusy) return;
+        IsBusy = true;
+        try
         {
-            IsBusy = true;
-            try
-            {
-                SetLogContent(await _logService.ReadAllLogsAsync());
-            }
-            finally
-            {
-                IsBusy = false;
-            }
+            var content = _showingAll
+                ? await _logService.ReadAllLogsAsync()
+                : await _logService.ReadTailAsync(500);
+            SetLogContent(content);
         }
-        else
+        finally
         {
-            await LoadTailAsync();
+            IsBusy = false;
         }
     }
 
     [RelayCommand]
     private async Task CopyAsync()
     {
-        await _logService.CopyLogsToClipboardAsync();
-        await _dialog.AlertAsync("Copied", "Log content copied to clipboard.", "OK");
+        try
+        {
+            var content = string.Join(Environment.NewLine, LogLines);
+            await Clipboard.Default.SetTextAsync(content);
+            await _dialog.AlertAsync("Copied", "Visible log lines copied to clipboard.", "OK");
+        }
+        catch (Exception ex)
+        {
+            await _dialog.AlertAsync("Copy Failed", $"Could not copy logs to clipboard: {ex.Message}", "OK");
+        }
     }
 
     [RelayCommand]
     private async Task OpenFileAsync()
     {
-        await _logService.OpenLogFileAsync();
+        try
+        {
+            if (!File.Exists(_logService.GetLogFilePath()))
+            {
+                await _dialog.AlertAsync("No Log File", "No log file has been recorded yet.", "OK");
+                return;
+            }
+            await _logService.OpenLogFileAsync();
+        }
+        catch (Exception ex)
+        {
+            await _dialog.AlertAsync("Open Failed", $"Could not open log file: {ex.Message}", "OK");
+        }
     }
 }

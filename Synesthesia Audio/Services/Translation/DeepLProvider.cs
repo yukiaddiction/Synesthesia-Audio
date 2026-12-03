@@ -48,8 +48,8 @@ public sealed class DeepLProvider : ITranslationProvider
         }
 
         _baseUrl = EndpointUrl.UseOrFallback(baseUrl, defaultBaseUrl);
-        _authHeaderName = string.IsNullOrWhiteSpace(authHeaderName) ? "Authorization" : authHeaderName;
-        _authScheme = string.IsNullOrWhiteSpace(authScheme) ? "DeepL-Auth-Key" : authScheme;
+        _authHeaderName = string.IsNullOrWhiteSpace(authHeaderName) ? "Authorization" : authHeaderName.Trim();
+        _authScheme = authScheme?.Trim() ?? string.Empty;
     }
 
     // Free-tier DeepL keys end in ":fx" and only work against the free endpoint.
@@ -83,6 +83,10 @@ public sealed class DeepLProvider : ITranslationProvider
 
             return translations;
         }
+        catch (TranslationRateLimitedException)
+        {
+            throw;
+        }
         catch (OperationCanceledException)
         {
             throw;
@@ -108,7 +112,8 @@ public sealed class DeepLProvider : ITranslationProvider
         {
             Content = new StringContent(payload, Encoding.UTF8, "application/json")
         };
-        request.Headers.TryAddWithoutValidation(_authHeaderName, $"{_authScheme} {_apiKey}");
+        var authValue = string.IsNullOrEmpty(_authScheme) ? _apiKey : $"{_authScheme} {_apiKey}";
+        request.Headers.TryAddWithoutValidation(_authHeaderName, authValue);
 
         using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
 

@@ -1,5 +1,5 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Synesthesia_Audio.Services.Storage;
@@ -19,21 +19,23 @@ internal static class WindowsDpapi
 
     public static byte[] Protect(byte[] data)
     {
-        var input = DataBlob.FromBytes(data);
-        var entropy = DataBlob.FromBytes(Entropy);
-        var output = DataBlob.ForOutput();
+        var input = CreateInputBlob(data);
+        var entropyBlob = CreateInputBlob(Entropy);
+        var entropyPtr = AllocBlobStruct(ref entropyBlob);
+        var output = default(NativeDataBlob);
         try
         {
-            if (!CryptProtectData(ref input, null, entropy.PbData, IntPtr.Zero, IntPtr.Zero,
+            if (!CryptProtectData(ref input, null, entropyPtr, IntPtr.Zero, IntPtr.Zero,
                     CryptProtectUiForbidden, ref output))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "CryptProtectData failed");
-            return output.ToArray();
+                throw new CryptographicException($"CryptProtectData failed (Win32 error {Marshal.GetLastWin32Error()}).");
+            return CopyBlobBytes(output);
         }
         finally
         {
-            input.Free();
-            entropy.Free();
-            output.Free();
+            if (entropyPtr != IntPtr.Zero) Marshal.FreeHGlobal(entropyPtr);
+            FreeBlobBuffer(ref input, ownedByOs: false);
+            FreeBlobBuffer(ref entropyBlob, ownedByOs: false);
+            FreeBlobBuffer(ref output, ownedByOs: true);
         }
     }
 
@@ -43,7 +45,7 @@ internal static class WindowsDpapi
         {
             return UnprotectCore(data, useEntropy: true);
         }
-        catch (Win32Exception)
+        catch (CryptographicException)
         {
             // Migration path: blobs written before entropy was added; the next save re-protects them with it.
             return UnprotectCore(data, useEntropy: false);
@@ -52,81 +54,91 @@ internal static class WindowsDpapi
 
     private static byte[] UnprotectCore(byte[] data, bool useEntropy)
     {
-        var input = DataBlob.FromBytes(data);
-        // A default blob's null pointer is exactly the "no optional entropy" argument.
-        var entropy = useEntropy ? DataBlob.FromBytes(Entropy) : default;
-        var output = DataBlob.ForOutput();
+        var input = CreateInputBlob(data);
+        var entropyBlob = useEntropy ? CreateInputBlob(Entropy) : default;
+        var entropyPtr = useEntropy ? AllocBlobStruct(ref entropyBlob) : IntPtr.Zero;
+        var output = default(NativeDataBlob);
         try
         {
-            if (!CryptUnprotectData(ref input, IntPtr.Zero, entropy.PbData, IntPtr.Zero, IntPtr.Zero,
+            if (!CryptUnprotectData(ref input, IntPtr.Zero, entropyPtr, IntPtr.Zero, IntPtr.Zero,
                     CryptProtectUiForbidden, ref output))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "CryptUnprotectData failed");
-            return output.ToArray();
+                throw new CryptographicException($"CryptUnprotectData failed (Win32 error {Marshal.GetLastWin32Error()}).");
+            return CopyBlobBytes(output);
         }
         finally
         {
-            input.Free();
-            entropy.Free();
-            output.Free();
+            if (entropyPtr != IntPtr.Zero) Marshal.FreeHGlobal(entropyPtr);
+            FreeBlobBuffer(ref input, ownedByOs: false);
+            FreeBlobBuffer(ref entropyBlob, ownedByOs: false);
+            FreeBlobBuffer(ref output, ownedByOs: true);
         }
     }
 
-    [DllImport("crypt32.dll", SetLastError = true)]
-    private static extern bool CryptProtectData(ref DataBlob pDataIn, string? szDataDescr, IntPtr pOptionalEntropy,
-        IntPtr pvReserved, IntPtr pPromptStruct, int dwFlags, ref DataBlob pDataOut);
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CryptProtectData(ref NativeDataBlob pDataIn, string? szDataDescr, IntPtr pOptionalEntropy,
+        IntPtr pvReserved, IntPtr pPromptStruct, int dwFlags, ref NativeDataBlob pDataOut);
 
     [DllImport("crypt32.dll", SetLastError = true)]
-    private static extern bool CryptUnprotectData(ref DataBlob pDataIn, IntPtr ppszDataDescr, IntPtr pOptionalEntropy,
-        IntPtr pvReserved, IntPtr pPromptStruct, int dwFlags, ref DataBlob pDataOut);
+    private static extern bool CryptUnprotectData(ref NativeDataBlob pDataIn, IntPtr ppszDataDescr, IntPtr pOptionalEntropy,
+        IntPtr pvReserved, IntPtr pPromptStruct, int dwFlags, ref NativeDataBlob pDataOut);
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr hMem);
 
-    // Frees with the allocator that made the buffer: input via AllocHGlobal/FreeHGlobal, crypt32's output via
-    // LocalAlloc/LocalFree.
+    // Exact Win32 CRYPT_INTEGER_BLOB / DATA_BLOB layout with no extra managed fields.
     [StructLayout(LayoutKind.Sequential)]
-    private struct DataBlob
+    private struct NativeDataBlob
     {
-        public int CbData;
+        public uint CbData;
         public IntPtr PbData;
+    }
 
-        private bool _ownedByOperatingSystem;
+    private static NativeDataBlob CreateInputBlob(byte[] data)
+    {
+        if (data.Length == 0) return default;
+        var ptr = Marshal.AllocHGlobal(data.Length);
+        Marshal.Copy(data, 0, ptr, data.Length);
+        return new NativeDataBlob { CbData = (uint)data.Length, PbData = ptr };
+    }
 
-        public static DataBlob FromBytes(byte[] data)
+    private static IntPtr AllocBlobStruct(ref NativeDataBlob blob)
+    {
+        var ptr = Marshal.AllocHGlobal(Marshal.SizeOf<NativeDataBlob>());
+        Marshal.StructureToPtr(blob, ptr, fDeleteOld: false);
+        return ptr;
+    }
+
+    private static byte[] CopyBlobBytes(NativeDataBlob blob)
+    {
+        if (blob.PbData == IntPtr.Zero || blob.CbData == 0) return Array.Empty<byte>();
+        var result = new byte[blob.CbData];
+        Marshal.Copy(blob.PbData, result, 0, (int)blob.CbData);
+        return result;
+    }
+
+    private static void FreeBlobBuffer(ref NativeDataBlob blob, bool ownedByOs)
+    {
+        if (blob.PbData == IntPtr.Zero) return;
+
+        // Zero unmanaged memory before releasing so plaintext secrets do not linger in the heap.
+        if (blob.CbData > 0)
         {
-            var blob = default(DataBlob);
-            blob._ownedByOperatingSystem = false;
-            blob.CbData = data.Length;
-            blob.PbData = Marshal.AllocHGlobal(data.Length);
-            Marshal.Copy(data, 0, blob.PbData, data.Length);
-            return blob;
+            var zeros = new byte[Math.Min((int)blob.CbData, 4096)];
+            int offset = 0;
+            int total = (int)blob.CbData;
+            while (offset < total)
+            {
+                int chunk = Math.Min(zeros.Length, total - offset);
+                Marshal.Copy(zeros, 0, IntPtr.Add(blob.PbData, offset), chunk);
+                offset += chunk;
+            }
         }
 
-        public static DataBlob ForOutput()
-        {
-            var blob = default(DataBlob);
-            blob._ownedByOperatingSystem = true;
-            return blob;
-        }
+        if (ownedByOs) LocalFree(blob.PbData);
+        else Marshal.FreeHGlobal(blob.PbData);
 
-        public byte[] ToArray()
-        {
-            if (PbData == IntPtr.Zero || CbData <= 0) return Array.Empty<byte>();
-            var result = new byte[CbData];
-            Marshal.Copy(PbData, result, 0, CbData);
-            return result;
-        }
-
-        public void Free()
-        {
-            if (PbData == IntPtr.Zero) return;
-
-            if (_ownedByOperatingSystem) LocalFree(PbData);
-            else Marshal.FreeHGlobal(PbData);
-
-            PbData = IntPtr.Zero;
-            CbData = 0;
-        }
+        blob.PbData = IntPtr.Zero;
+        blob.CbData = 0;
     }
 }
 #endif

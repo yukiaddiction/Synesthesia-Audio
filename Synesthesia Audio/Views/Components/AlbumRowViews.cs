@@ -1,5 +1,7 @@
 using CommunityToolkit.Maui.Markup;
+using Synesthesia_Audio.Converters;
 using Synesthesia_Audio.Models;
+using Synesthesia_Audio.Services;
 using Synesthesia_Audio.Styles;
 using Synesthesia_Audio.ViewModels;
 using static CommunityToolkit.Maui.Markup.GridRowsColumns;
@@ -9,7 +11,7 @@ namespace Synesthesia_Audio.Views.Components;
 /// <summary>Plain row factories the album page's DataTemplateSelector hands to its virtualised list.</summary>
 public static class AlbumRowViews
 {
-    public static View Header(Action<AlbumRow> onToggle, Func<bool> sectionVisible)
+    public static View Header(Action<AlbumRow> onToggle)
     {
         var title = new Label
         {
@@ -53,18 +55,38 @@ public static class AlbumRowViews
         };
         header.GestureRecognizers.Add(tap);
 
+        header.SetBinding(SemanticProperties.DescriptionProperty, new Binding(nameof(AlbumRow.Title)));
         SemanticProperties.SetHint(header, "Double tap to open or close this folder");
 
         return header;
     }
 
-    public static View Track(object? playCommand)
+    public static View Track(object? playCommand, AudioService audioService)
     {
         var trackTap = new TapGestureRecognizer();
         trackTap.SetBinding(TapGestureRecognizer.CommandProperty, new Binding(nameof(AlbumViewModel.PlayTrackCommand), source: playCommand));
         trackTap.SetBinding(TapGestureRecognizer.CommandParameterProperty, nameof(AlbumRow.Track));
 
-        // A numbered badge reads as a chapter in a voice drama, not as a file in a list.
+        var isPlayingBinding = new MultiBinding
+        {
+            Bindings =
+            {
+                new Binding($"{nameof(AudioService.CurrentTrack)}.{nameof(Models.Track.FilePath)}", source: audioService),
+                new Binding($"{nameof(AlbumRow.Track)}.{nameof(Models.Track.FilePath)}")
+            },
+            Converter = FolderPathMatchConverter.Instance
+        };
+
+        var playingIndicator = new BoxView
+        {
+            WidthRequest = 3,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions = LayoutOptions.Fill,
+            IsVisible = false,
+            InputTransparent = true
+        }.AppThemeBinding(BoxView.ColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
+        playingIndicator.SetBinding(VisualElement.IsVisibleProperty, isPlayingBinding);
+
         var number = new Label
         {
             FontSize = AppFontSizes.Overline,
@@ -95,13 +117,31 @@ public static class AlbumRowViews
             .Bind(VisualElement.IsVisibleProperty, nameof(AlbumRow.HasTranslation))
             .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
 
+        var nowBadge = new Label
+        {
+            Text = "NOW",
+            FontSize = AppFontSizes.Overline,
+            FontAttributes = AppFonts.Bold,
+            VerticalOptions = LayoutOptions.Center,
+            IsVisible = false
+        }.AppThemeBinding(Label.TextColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
+        nowBadge.SetBinding(VisualElement.IsVisibleProperty, new MultiBinding
+        {
+            Bindings =
+            {
+                new Binding($"{nameof(AudioService.CurrentTrack)}.{nameof(Models.Track.FilePath)}", source: audioService),
+                new Binding($"{nameof(AlbumRow.Track)}.{nameof(Models.Track.FilePath)}")
+            },
+            Converter = FolderPathMatchConverter.Instance
+        });
+
         var playGlyph = new Label { Text = "\u25B7", FontSize = AppFontSizes.ButtonLarge, VerticalOptions = LayoutOptions.Center }
             .AppThemeBinding(Label.TextColorProperty, AppColors.TextTertiaryLight, AppColors.TextSecondaryDark);
 
         var row = new Grid
         {
             Padding = new Thickness(10, 9),
-            ColumnDefinitions = Columns.Define(Auto, Star, Auto),
+            ColumnDefinitions = Columns.Define(Auto, Star, Auto, Auto),
             ColumnSpacing = 12,
             Children =
             {
@@ -112,10 +152,15 @@ public static class AlbumRowViews
                     VerticalOptions = LayoutOptions.Center,
                     Children = { titleLabel, translatedLabel }
                 }.Column(1),
-                playGlyph.Column(2)
+                nowBadge.Column(2),
+                playGlyph.Column(3)
             }
         };
 
+        Grid.SetColumnSpan(playingIndicator, 4);
+        row.Children.Add(playingIndicator);
+
+        row.BindingContextChanged += (_, _) => row.Opacity = 1;
         row.SetBinding(SemanticProperties.DescriptionProperty, new Binding(nameof(AlbumRow.Title)));
         SemanticProperties.SetHint(row, "Double tap to play this scene");
 

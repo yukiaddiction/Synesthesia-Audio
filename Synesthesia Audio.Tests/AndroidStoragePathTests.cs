@@ -47,12 +47,20 @@ public sealed class AndroidStoragePathTests
         Assert.Equal("/storage/emulated/0/Music", AndroidStoragePath.ToFileSystemPath("/tree/primary:Music/"));
     }
 
+    [Fact]
+    public void An_external_sd_card_tree_uri_maps_to_its_storage_volume()
+    {
+        Assert.Equal("/storage/1A2B-3C4D/Music", AndroidStoragePath.ToFileSystemPath("/tree/1A2B-3C4D:Music"));
+        Assert.Equal("/storage/1A2B-3C4D", AndroidStoragePath.ToFileSystemPath("/tree/1A2B-3C4D:"));
+        Assert.Equal("/storage/1A2B-3C4D/Audio/Works",
+            AndroidStoragePath.ToFileSystemPath("content://com.android.externalstorage.documents/tree/1A2B-3C4D%3AAudio%2FWorks/document/1A2B-3C4D%3AAudio%2FWorks"));
+    }
+
     /// <summary>The helper runs on every platform, so anything it does not recognise must pass through untouched.</summary>
     [Theory]
     [InlineData(@"C:\Music\Synesthesia")]
     [InlineData("/home/user/Music")]
     [InlineData("/storage/1A2B-3C4D/Music")]
-    [InlineData("/tree/1A2B-3C4D:Music")]
     [InlineData("relative/folder")]
     public void Other_paths_are_returned_unchanged(string input)
     {

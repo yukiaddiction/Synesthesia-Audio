@@ -52,6 +52,13 @@ public class RateLimitDetectorTests
     }
 
     [Fact]
+    public void WrappedInnerException429IsARateLimit()
+    {
+        var wrapper = new InvalidOperationException("translator error", WithStatus(HttpStatusCode.TooManyRequests));
+        Assert.True(RateLimitDetector.IsRateLimit(wrapper));
+    }
+
+    [Fact]
     public void AggregateOfOrdinaryFailuresIsNotARateLimit()
     {
         var aggregate = new AggregateException(

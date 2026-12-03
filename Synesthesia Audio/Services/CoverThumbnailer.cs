@@ -18,46 +18,56 @@ public sealed class CoverThumbnailer
         if (string.IsNullOrWhiteSpace(coverPath) || !File.Exists(coverPath))
             return Array.Empty<string>();
 
-        // A remote URL has nothing to resize yet; the caller comes back with the local path once downloaded.
-        if (coverPath.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        if (coverPath.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            coverPath.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             return Array.Empty<string>();
 
         var written = new List<string>(CoverThumbnails.Sizes.Count);
+        var missing = new List<(int Edge, string Target)>();
 
         foreach (var edge in CoverThumbnails.Sizes)
         {
             var target = CoverThumbnails.For(coverPath, edge);
-            if (File.Exists(target))
-            {
-                written.Add(target);
-                continue;
-            }
+            if (File.Exists(target)) written.Add(target);
+            else missing.Add((edge, target));
+        }
 
-            if (TryWrite(coverPath, target, edge)) written.Add(target);
+        if (missing.Count == 0) return written;
+
+        try
+        {
+            // Decode the source image once and dispose it cleanly after writing all missing thumbnail sizes.
+            using var input = File.OpenRead(coverPath);
+            using var original = Microsoft.Maui.Graphics.Platform.PlatformImage.FromStream(input);
+            if (original is null) return written;
+
+            foreach (var (edge, target) in missing)
+            {
+                if (TryWriteFromImage(original, target, edge)) written.Add(target);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Cover decode failed for {Cover}", LogRedactor.FileName(coverPath));
         }
 
         return written;
     }
 
-    private bool TryWrite(string sourcePath, string targetPath, int edge)
+    private bool TryWriteFromImage(Microsoft.Maui.Graphics.IImage original, string targetPath, int edge)
     {
         string? tempPath = null;
 
         try
         {
-            using var input = File.OpenRead(sourcePath);
-
-            var original = Microsoft.Maui.Graphics.Platform.PlatformImage.FromStream(input);
-            if (original is null) return false;
-
             // Fit the longer side to `edge`, capped at 1 so a small cover is never upscaled.
             var scale = Math.Min(1f, edge / Math.Max(original.Width, original.Height));
             if (scale >= 1f) return false;
 
             using var resized = original.Downsize(original.Width * scale, original.Height * scale);
 
-            // Temp file + move so a view never picks up a half-written thumbnail.
-            tempPath = targetPath + ".tmp";
+            // Unique temp file + move so concurrent writers cannot race and views never see half-written thumbnails.
+            tempPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
             using (var output = File.Create(tempPath))
             {
                 resized.Save(output);
@@ -69,14 +79,14 @@ public sealed class CoverThumbnailer
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Could not write a {Edge}px cover thumbnail", edge);
+            _logger.LogDebug(ex, "Thumbnail write failed for {Target}", LogRedactor.FileName(targetPath));
             return false;
         }
         finally
         {
             if (tempPath != null)
             {
-                try { File.Delete(tempPath); } catch { /* best effort */ }
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
             }
         }
     }

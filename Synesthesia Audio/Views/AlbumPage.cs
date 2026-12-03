@@ -27,7 +27,6 @@ public class AlbumPage : ContentPage
 
         var loading = new ActivityIndicator
         {
-            IsRunning = true,
             HorizontalOptions = LayoutOptions.Center,
             VerticalOptions = LayoutOptions.Center,
             HeightRequest = 40,
@@ -35,6 +34,7 @@ public class AlbumPage : ContentPage
         }
         // Primary, not SuccessLight: that was 2.8:1 on white, under the 3:1 contrast floor for UI components.
         .AppThemeBinding(ActivityIndicator.ColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
+        .Bind(ActivityIndicator.IsRunningProperty, nameof(AlbumViewModel.Album), converter: new NotNullToFalseConverter())
         .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.Album), converter: new NotNullToFalseConverter());
 
         var hero = new Border
@@ -80,12 +80,21 @@ public class AlbumPage : ContentPage
         SemanticProperties.SetDescription(playAllButton, "Play all scenes");
 
         var editButton = GlassTheme.PillButton("Edit info", AppFontSizes.Caption, height: 32)
-            .Bind(Button.CommandProperty, nameof(AlbumViewModel.OpenEditDialogCommand));
+            .Bind(Button.CommandProperty, nameof(AlbumViewModel.OpenEditDialogCommand))
+            .Bind(VisualElement.IsEnabledProperty, nameof(AlbumViewModel.IsBusy), converter: InvertedBoolConverter.Instance)
+            .Invoke(b => SemanticProperties.SetDescription(b, "Edit album metadata"));
         ToolTipProperties.SetText(editButton, "Edit this work's metadata");
 
         var translateButton = GlassTheme.PillButton("Translate", AppFontSizes.Caption, height: 32)
-            .Bind(Button.CommandProperty, nameof(AlbumViewModel.TranslateCommand));
+            .Bind(Button.CommandProperty, nameof(AlbumViewModel.TranslateCommand))
+            .Bind(VisualElement.IsEnabledProperty, nameof(AlbumViewModel.IsBusy), converter: InvertedBoolConverter.Instance)
+            .Invoke(b => SemanticProperties.SetDescription(b, "Translate album metadata to English"));
         ToolTipProperties.SetText(translateButton, "Translate metadata to English");
+
+        var cancelTranslateButton = GlassTheme.PillButton("Cancel", AppFontSizes.Caption, height: 32)
+            .Bind(Button.CommandProperty, nameof(AlbumViewModel.CancelTranslateCommand))
+            .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.IsBusy))
+            .Invoke(b => SemanticProperties.SetDescription(b, "Cancel translation"));
 
         var actions = new VerticalStackLayout
         {
@@ -104,7 +113,8 @@ public class AlbumPage : ContentPage
                             .Bind(ActivityIndicator.IsRunningProperty, nameof(AlbumViewModel.IsBusy))
                             .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.IsBusy)),
                         editButton,
-                        translateButton
+                        translateButton,
+                        cancelTranslateButton
                     }
                 }
             }
@@ -197,7 +207,14 @@ public class AlbumPage : ContentPage
         {
             ItemsSource = _rows,
             SelectionMode = SelectionMode.None,
-            ItemTemplate = BuildRowSelector(),
+            ItemTemplate = BuildRowSelector(audioService),
+            EmptyView = new Label
+            {
+                Text = "No scenes found in this work.",
+                FontSize = AppFontSizes.Body,
+                HorizontalTextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 24)
+            }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
             Header = header,
             Footer = new BoxView { HeightRequest = AppLayout.PlayerReserve, Color = Colors.Transparent },
             Margin = new Thickness(16, 0)
@@ -213,33 +230,43 @@ public class AlbumPage : ContentPage
             FallbackValue = "Work",
             TargetNullValue = "Work"
         });
+        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, cacheService) } };
+        var dockHost = new Grid { Children = { new TransportDock(audioService, cacheService) }, IsVisible = false };
+
+        scaffold.LayoutModeChanged += (_, wide) =>
+        {
+            compactPlayerHost.IsVisible = !wide;
+            dockHost.IsVisible = wide;
+        };
+
         scaffold.SetBody(new Grid { Children = { body, loading } });
-        scaffold.AddOverlay(new FloatingPlayerBar(audioService, cacheService));
+        scaffold.AddOverlay(compactPlayerHost);
+        scaffold.AddOverlay(dockHost);
 
         Content = scaffold;
 
     }
 
-    private DataTemplate BuildRowSelector() => new RowTemplateSelector
+    private DataTemplate BuildRowSelector(AudioService audioService) => new RowTemplateSelector
     {
         OnToggle = ToggleSection,
-        SectionVisible = () => true,
-        PlayCommand = BindingContext
+        PlayCommand = BindingContext,
+        AudioService = audioService
     };
 
     private sealed class RowTemplateSelector : DataTemplateSelector
     {
         public Action<AlbumRow>? OnToggle { get; init; }
-        public Func<bool>? SectionVisible { get; init; }
         public object? PlayCommand { get; init; }
+        public AudioService? AudioService { get; init; }
 
         private DataTemplate? _header;
         private DataTemplate? _track;
 
         protected override DataTemplate OnSelectTemplate(object item, BindableObject container)
         {
-            _header ??= new DataTemplate(() => AlbumRowViews.Header(OnToggle!, SectionVisible ?? (() => true)));
-            _track ??= new DataTemplate(() => AlbumRowViews.Track(PlayCommand));
+            _header ??= new DataTemplate(() => AlbumRowViews.Header(OnToggle!));
+            _track ??= new DataTemplate(() => AlbumRowViews.Track(PlayCommand, AudioService!));
 
             return (item as AlbumRow)?.IsHeader == true ? _header : _track;
         }
@@ -295,10 +322,37 @@ public class AlbumPage : ContentPage
 
     private void ToggleSection(AlbumRow row)
     {
-        if (row.SubAlbum == null || BindingContext is not AlbumViewModel viewModel) return;
+        if (row.SubAlbum == null) return;
 
-        row.SubAlbum.IsExpanded = !row.SubAlbum.IsExpanded;
-        RebuildRows(viewModel);
+        var headerIndex = _rows.IndexOf(row);
+        if (headerIndex < 0)
+        {
+            if (BindingContext is AlbumViewModel viewModel)
+            {
+                row.SubAlbum.IsExpanded = !row.SubAlbum.IsExpanded;
+                RebuildRows(viewModel);
+            }
+            return;
+        }
+
+        // Mutate only this folder's rows in place so CollectionView preserves scroll position.
+        var expand = !row.SubAlbum.IsExpanded;
+        row.SubAlbum.IsExpanded = expand;
+        _rows[headerIndex] = AlbumRow.ForHeader(row.SubAlbum);
+
+        if (expand)
+        {
+            var insertAt = headerIndex + 1;
+            var scene = 1;
+            foreach (var track in row.SubAlbum.Tracks)
+                _rows.Insert(insertAt++, AlbumRow.ForTrack(track, scene++));
+        }
+        else
+        {
+            var removeAt = headerIndex + 1;
+            while (removeAt < _rows.Count && !_rows[removeAt].IsHeader)
+                _rows.RemoveAt(removeAt);
+        }
     }
     private static Grid BuildHeroCover()
     {
@@ -311,6 +365,7 @@ public class AlbumPage : ContentPage
             {
                 Text = "\uD83C\uDFB5",
                 FontSize = AppFontSizes.CoverPlaceholderIcon,
+                TextColor = Colors.White,
                 HorizontalOptions = LayoutOptions.Center,
                 VerticalOptions = LayoutOptions.Center
             });

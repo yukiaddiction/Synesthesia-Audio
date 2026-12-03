@@ -79,12 +79,19 @@ public class LibraryCacheService : IDisposable
             var candidates = System.IO.Directory.GetFiles(directory).Select(Path.GetFileName).Where(n => n != null).Select(n => n!).ToList();
             if (candidates.Count == 0) return;
 
-            var referenced = _cache.Values
-                .Select(w => w.CoverImagePath)
-                .Where(path => !string.IsNullOrEmpty(path))
-                .Select(path => Path.GetFileName(path))
-                .Where(name => !string.IsNullOrEmpty(name))
-                .ToList();
+            var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var path in _cache.Values.Select(w => w.CoverImagePath).Where(p => !string.IsNullOrEmpty(p)))
+            {
+                var fileName = Path.GetFileName(path);
+                if (!string.IsNullOrEmpty(fileName)) referenced.Add(fileName);
+
+                // Keep downscaled thumbnails alongside the full-size cover so cleanup doesn't delete active thumbs.
+                foreach (var edge in CoverThumbnails.Sizes)
+                {
+                    var thumbName = Path.GetFileName(CoverThumbnails.For(path, edge));
+                    if (!string.IsNullOrEmpty(thumbName)) referenced.Add(thumbName);
+                }
+            }
 
             var deletable = CoverCleanupPolicy.SelectDeletable(
                 candidates,
@@ -205,6 +212,7 @@ public class LibraryCacheService : IDisposable
         {
             if (work == null || string.IsNullOrEmpty(work.FolderPath)) continue;
             _cache[work.FolderPath] = work;
+            IndexProductId(work);
             UpsertInStore(work);
             changed = true;
         }
@@ -271,10 +279,9 @@ public class LibraryCacheService : IDisposable
         }
     }
 
-    public void CleanAndReMapAllWorkGenres(TagMappingService tagMappingService)
+    public void ReMapAllWorkGenres(TagMappingService tagMappingService)
     {
-        _logger.LogInformation("Cleaning and re-mapping genres for {Count} cached works", _cache.Count);
-        tagMappingService.CleanBadMappings();
+        _logger.LogInformation("Re-mapping genres for {Count} cached works", _cache.Count);
         foreach (var work in _cache.Values)
         {
             if (!string.IsNullOrEmpty(work.Genre))
@@ -284,7 +291,14 @@ public class LibraryCacheService : IDisposable
         }
         _store.Replace(_cache.Values.ToList());
         SavePending();
-        _logger.LogInformation("Genre clean and re-map complete");
+        _logger.LogInformation("Genre re-map complete");
+    }
+
+    public void CleanAndReMapAllWorkGenres(TagMappingService tagMappingService)
+    {
+        _logger.LogInformation("Cleaning and re-mapping genres for {Count} cached works", _cache.Count);
+        tagMappingService.CleanBadMappings();
+        ReMapAllWorkGenres(tagMappingService);
     }
 
     public void Dispose()

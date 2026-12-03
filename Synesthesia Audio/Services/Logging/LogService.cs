@@ -5,6 +5,7 @@ namespace Synesthesia_Audio.Services.Logging;
 public class LogService
 {
     private const int DefaultTailLines = 500;
+    private const int TailChunkBytes = 256 * 1024;
 
     public string GetLogFilePath()
     {
@@ -17,8 +18,9 @@ public class LogService
         if (!Directory.Exists(logDir))
             return "No logs recorded yet.";
 
-        // Read only the tail of the newest files, rather than megabytes to show a few hundred lines.
-        var files = GetSortedLogFiles(logDir).Reverse().ToList();
+        // GetSortedLogFiles returns newest-first (app.log, app.1.log, app.2.log, ...).
+        // Walk newest-first, prepending each older file's tail so the output remains chronological.
+        var files = GetSortedLogFiles(logDir);
         var collected = new List<string>(lineCount);
 
         foreach (var file in files)
@@ -28,19 +30,18 @@ public class LogService
             try
             {
                 var chunk = await ReadTailChunkAsync(file, lineCount - collected.Count).ConfigureAwait(false);
-                collected.InsertRange(0, chunk);
+                if (chunk.Count > 0) collected.InsertRange(0, chunk);
             }
             catch (IOException)
             {
-                // A log the writer still has open: skip it rather than fail the whole view.
+                // A log currently rotating: skip it rather than fail the whole view.
             }
         }
 
-        return string.Join(Environment.NewLine, collected).TrimEnd();
+        return collected.Count == 0
+            ? "No logs recorded yet."
+            : string.Join(Environment.NewLine, collected).TrimEnd();
     }
-
-    // How much of the end of a file to read before trimming to whole lines.
-    private const int TailChunkBytes = 256 * 1024;
 
     private static async Task<IReadOnlyList<string>> ReadTailChunkAsync(string path, int maxLines)
     {
@@ -55,9 +56,15 @@ public class LogService
         stream.Seek(length - bytesToRead, SeekOrigin.Begin);
 
         var buffer = new byte[bytesToRead];
-        var read = await stream.ReadAsync(buffer).ConfigureAwait(false);
+        int totalRead = 0;
+        while (totalRead < bytesToRead)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(totalRead, bytesToRead - totalRead)).ConfigureAwait(false);
+            if (read == 0) break;
+            totalRead += read;
+        }
 
-        var text = System.Text.Encoding.UTF8.GetString(buffer, 0, read);
+        var text = Encoding.UTF8.GetString(buffer, 0, totalRead);
         return Synesthesia_Audio.Core.LogTail.LastLines(text, maxLines, dropPartialFirstLine: startedMidFile);
     }
 
@@ -68,22 +75,27 @@ public class LogService
             return "No logs recorded yet.";
 
         var sb = new StringBuilder();
-        var files = GetSortedLogFiles(logDir);
+        // Reverse newest-first -> oldest-first so full log export reads chronologically from top to bottom.
+        var files = GetSortedLogFiles(logDir).Reverse();
 
         foreach (var file in files)
         {
             try
             {
+                using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+                var content = await reader.ReadToEndAsync().ConfigureAwait(false);
+
                 if (sb.Length > 0) sb.AppendLine();
                 sb.AppendLine($"--- {Path.GetFileName(file)} ({new FileInfo(file).LastWriteTime:yyyy-MM-dd HH:mm}) ---");
-                sb.Append(await File.ReadAllTextAsync(file));
+                sb.Append(content);
             }
             catch (IOException)
             {
             }
         }
 
-        return sb.ToString();
+        return sb.Length == 0 ? "No logs recorded yet." : sb.ToString();
     }
 
     public async Task CopyLogsToClipboardAsync()
@@ -111,15 +123,24 @@ public class LogService
         int totalLines = 0;
         foreach (var f in files)
         {
-            totalBytes += new FileInfo(f).Length;
-                try { totalLines += File.ReadAllLines(f).Length; } catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"LogService: could not count lines in {f}: {ex.Message}"); }
+            try
+            {
+                totalBytes += new FileInfo(f).Length;
+                using var stream = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+                while (reader.ReadLine() != null) totalLines++;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"LogService: could not inspect {f}: {ex.Message}");
+            }
         }
 
         var sizeText = totalBytes < 1024 * 1024
             ? $"{totalBytes / 1024} KB"
             : $"{totalBytes / (1024 * 1024.0):F1} MB";
 
-        return $"{files.Length} file(s) · {sizeText} · {totalLines:N0} lines · {RetentionText()} retention";
+        return $"{files.Length} file(s) · {sizeText} · {totalLines:N0} lines · {FileLogWriter.RetentionDays}d retention";
     }
 
     private static string[] GetSortedLogFiles(string logDir)
@@ -139,22 +160,5 @@ public class LogService
         if (name == "app") return 0;
         var numPart = name.Replace("app.", "");
         return int.TryParse(numPart, out var n) ? n : 999;
-    }
-
-    private static string RetentionText()
-    {
-        var logDir = Path.Combine(FileSystem.AppDataDirectory, "logs");
-        if (!Directory.Exists(logDir)) return "7d";
-
-        var oldest = DateTime.MaxValue;
-        foreach (var f in Directory.GetFiles(logDir, "app*.log"))
-        {
-            var t = new FileInfo(f).LastWriteTime;
-            if (t < oldest) oldest = t;
-        }
-
-        if (oldest == DateTime.MaxValue) return "7d";
-        var age = (DateTime.Now - oldest).Days;
-        return age == 0 ? "today" : $"{age}d";
     }
 }

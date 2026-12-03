@@ -12,6 +12,7 @@ public partial class AlbumViewModel : BaseViewModel
 {
     public AudioService AudioService { get; }
     private readonly LibraryCacheService _cacheService;
+    private readonly MainViewModel _mainViewModel;
     private readonly DLsiteService _dlsiteService;
     private readonly ITranslationService _translationService;
     private readonly ILogger<AlbumViewModel> _logger;
@@ -54,10 +55,11 @@ public partial class AlbumViewModel : BaseViewModel
         }
     }
 
-    public AlbumViewModel(AudioService audioService, LibraryCacheService cacheService, DLsiteService dlsiteService, ITranslationService translationService, IDialogService dialogService, INavigationService navigationService, ILoggerFactory loggerFactory)
+    public AlbumViewModel(AudioService audioService, LibraryCacheService cacheService, MainViewModel mainViewModel, DLsiteService dlsiteService, ITranslationService translationService, IDialogService dialogService, INavigationService navigationService, ILoggerFactory loggerFactory)
     {
         AudioService = audioService;
         _cacheService = cacheService;
+        _mainViewModel = mainViewModel;
         _dlsiteService = dlsiteService;
         _translationService = translationService;
         _dialog = dialogService;
@@ -66,10 +68,18 @@ public partial class AlbumViewModel : BaseViewModel
         _logger = loggerFactory.CreateLogger<AlbumViewModel>();
     }
 
+    private CancellationTokenSource? _translateCts;
+
+    [RelayCommand]
+    private void CancelTranslate()
+    {
+        _translateCts?.Cancel();
+    }
+
     [RelayCommand]
     private async Task Translate()
     {
-        if (Album == null) return;
+        if (Album == null || IsBusy) return;
 
         if (_translationService.RateLimitRemaining is { } pending)
         {
@@ -78,13 +88,18 @@ public partial class AlbumViewModel : BaseViewModel
             return;
         }
 
+        _translateCts?.Dispose();
+        _translateCts = new CancellationTokenSource();
+        var token = _translateCts.Token;
+
         IsBusy = true;
         try
         {
             _translationService.ClearError();
             _logger.LogInformation("Translating work: {Title}", Album.Title);
-            await _dlsiteService.TranslateWorkAsync(Album);
+            await _dlsiteService.TranslateWorkAsync(Album, token);
             _cacheService.UpdateWork(Album);
+            _mainViewModel.RefreshFromCache();
             OnPropertyChanged(nameof(Album));
             OnPropertyChanged(nameof(GenreTags));
 
@@ -93,6 +108,10 @@ public partial class AlbumViewModel : BaseViewModel
                     $"Too many translations at once. Try again in {(int)Math.Ceiling(cooldown.TotalSeconds)} seconds.", "OK");
             else if (_translationService.LastError != null)
                 await _dialog.AlertAsync("Translation", _translationService.LastError, "OK");
+        }
+        catch (OperationCanceledException)
+        {
+            _logger.LogInformation("Translation cancelled for work: {Title}", Album.Title);
         }
         catch (Exception ex)
         {
@@ -112,6 +131,7 @@ public partial class AlbumViewModel : BaseViewModel
 
         var editPage = new EditWorkPage(Album, _cacheService, () =>
         {
+            _mainViewModel.RefreshFromCache();
             OnPropertyChanged(nameof(Album));
             OnPropertyChanged(nameof(GenreTags));
         }, _loggerFactory.CreateLogger<EditWorkPage>());
@@ -122,8 +142,8 @@ public partial class AlbumViewModel : BaseViewModel
     [RelayCommand]
     private void PlayTrack(Track track)
     {
-        if (track == null || Album == null) return;
-        
+        if (track == null || Album?.SubAlbums == null) return;
+
         var allTracks = Album.SubAlbums.SelectMany(sa => sa.Tracks).ToList();
 
         // The Android lock-screen notification reads metadata from the playing track, so copy album-level info onto each.
@@ -141,7 +161,7 @@ public partial class AlbumViewModel : BaseViewModel
     [RelayCommand]
     private void PlayAll()
     {
-        var first = Album?.SubAlbums.SelectMany(sa => sa.Tracks).FirstOrDefault();
+        var first = Album?.SubAlbums?.SelectMany(sa => sa.Tracks).FirstOrDefault();
         if (first != null)
             PlayTrack(first);
     }

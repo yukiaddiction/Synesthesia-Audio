@@ -22,9 +22,8 @@ only of kanji -> romanisation pairs for personal names, with place names, organi
 product names and work titles removed, and one reading selected per kanji spelling. The derived
 table keeps this licence (CC BY-SA 4.0).
 
-The data is refreshed automatically; the creation date of the bundled copy is shown in
-Settings -> About & Sources. Source data is updated by EDRDG; keeping it current is a condition of
-the licence, and the update procedure is documented in README.md.
+The bundled snapshot is refreshed in CI for app releases; the creation date of the bundled copy
+is shown in Settings -> About & Sources.
 
 
 2. GTranslate
@@ -34,15 +33,7 @@ the licence, and the update procedure is documented in README.md.
     Used for machine translation of titles and tags. Not used for names.
 
 
-3. Kawazu and MeCab/IPADIC dictionary
--------------------------------------
-    Kawazu (c) 2020 Cutano, MIT Licence
-    https://github.com/Cutano/Kawazu
-    IPADIC dictionary: Copyright 2000-2003 Nara Institute of Science and Technology (NAIST).
-    Distributed with the permission of NAIST; the copyright notice above must be retained.
-
-
-4. Synesthesia Audio
+3. Synesthesia Audio
 --------------------
 Application code is licensed by its author. The third-party components above remain under their
 own licences and are not covered by the application licence.

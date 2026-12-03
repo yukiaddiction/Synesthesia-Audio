@@ -40,6 +40,9 @@ public sealed class StartupNavigation
         ArgumentNullException.ThrowIfNull(cacheService);
         ArgumentNullException.ThrowIfNull(navigationService);
 
+        // Ensure the cache has loaded before consuming the pending notification request.
+        await cacheService.Loaded.ConfigureAwait(false);
+
         var pending = TakePendingAlbum();
         if (string.IsNullOrEmpty(pending)) return;
 

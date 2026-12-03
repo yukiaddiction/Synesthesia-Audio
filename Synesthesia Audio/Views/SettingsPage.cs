@@ -41,13 +41,13 @@ public class SettingsPage : ContentPage
         _libraryGroup = new VerticalStackLayout
         {
             Spacing = AppLayout.GlassSectionGap,
-            Children = { GlassTheme.SectionLabel("LIBRARY"), CreateLibrarySourceCard(), CreateScrapingCard(), CreateTranslationCard() }
+            Children = { GlassTheme.SectionLabel("LIBRARY"), CreateLibrarySourceCard(), CreateScrapingCard(), CreateTranslationCard(), CreateTagManagementCard(tagService, cacheService, mainViewModel) }
         };
 
         _appearanceGroup = new VerticalStackLayout
         {
             Spacing = AppLayout.GlassSectionGap,
-            Children = { GlassTheme.SectionLabel("LIBRARY"), CreateTagManagementCard(tagService, cacheService, mainViewModel) }
+            Children = { GlassTheme.SectionLabel("APPEARANCE"), CreateAppearanceCard() }
         };
 
         _diagnosticsGroup = new VerticalStackLayout
@@ -56,13 +56,21 @@ public class SettingsPage : ContentPage
             Children = { GlassTheme.SectionLabel("DIAGNOSTICS"), CreateCacheCard(), CreateBatteryCard(), CreateLogsCard() }
         };
 
+        var scrollContent = new VerticalStackLayout
+        {
+            Spacing = AppLayout.GlassSectionGap,
+            Children = { CreateIdentityCard(), _libraryGroup, _appearanceGroup, _diagnosticsGroup }
+        }
+        .Bind(VerticalStackLayout.PaddingProperty,
+            path: nameof(audioService.CurrentTrack),
+            source: audioService,
+            convert: (Models.Track? track) => track != null
+                ? new Thickness(0, 0, 0, AppLayout.PlayerReserve)
+                : new Thickness(0, 0, 0, 24));
+
         var scroll = new ScrollView
         {
-            Content = new VerticalStackLayout
-            {
-                Spacing = AppLayout.GlassSectionGap,
-                Children = { CreateIdentityCard(), _libraryGroup, _appearanceGroup, _diagnosticsGroup }
-            }
+            Content = scrollContent
         };
 
         _libraryNav = new GlassNavItem("Library", (_, _) => SelectGroup(0));
@@ -84,9 +92,9 @@ public class SettingsPage : ContentPage
 
         var body = new Grid
         {
-            Padding = AppLayout.GlassContentPadding,
+            Padding = new Thickness(16, 6, 16, 0),
             ColumnDefinitions = { new ColumnDefinition(new GridLength(0)), new ColumnDefinition(GridLength.Star) },
-            ColumnSpacing = AppLayout.SpacingSection,
+            ColumnSpacing = 0,
             Children =
             {
                 rail.Column(0),
@@ -94,18 +102,25 @@ public class SettingsPage : ContentPage
             }
         };
 
+        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, cacheService) } };
+        var dockHost = new Grid { Children = { new TransportDock(audioService, cacheService) }, IsVisible = false };
+
         _scaffold.LayoutModeChanged += (_, wide) =>
         {
             body.ColumnDefinitions[0].Width = wide
                 ? new GridLength(AppBreakpoints.SettingsRailWidth)
                 : new GridLength(0);
+            body.ColumnSpacing = wide ? AppLayout.SpacingSection : 0;
 
             rail.IsVisible = wide;
+            compactPlayerHost.IsVisible = !wide;
+            dockHost.IsVisible = wide;
             ApplyGroupVisibility(wide);
         };
 
         _scaffold.SetBody(body);
-        _scaffold.AddOverlay(new FloatingPlayerBar(audioService, cacheService));
+        _scaffold.AddOverlay(compactPlayerHost);
+        _scaffold.AddOverlay(dockHost);
 
         Content = _scaffold;
 
@@ -144,7 +159,7 @@ public class SettingsPage : ContentPage
         }
     }
 
-    private View CreateIdentityCard()
+    private View CreateAppearanceCard()
     {
         return CreateCard(new Grid
         {
@@ -155,36 +170,38 @@ public class SettingsPage : ContentPage
                 new VerticalStackLayout
                 {
                     Spacing = AppLayout.SpacingExtraSmall,
-                    VerticalOptions = LayoutOptions.Center,
                     Children =
                     {
-                        new Label { Text = "Synesthesia Audio", FontSize = AppFontSizes.GroupTitle, FontAttributes = AppFonts.Bold }
-                            .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark),
-                        CreateCardCaption("ASMR \u00B7 Voice drama"),
-                        CreateCardCaption(_viewModel.AppVersionText),
-
-                        GlassTheme.PillButton("About & Sources", AppFontSizes.Caption)
-                            .Bind(Button.CommandProperty, nameof(SettingsViewModel.OpenAboutCommand))
-                            .Invoke(b => b.HorizontalOptions = LayoutOptions.Start)
+                        CreateCardTitle("Dark mode"),
+                        CreateCardCaption("Switch between the dark and light glass theme")
                     }
-                }
-                .Column(0),
+                }.Column(0),
 
-                new VerticalStackLayout
-                {
-                    Spacing = AppLayout.SpacingSmall,
-                    VerticalOptions = LayoutOptions.Center,
-                    HorizontalOptions = LayoutOptions.End,
-                    Children =
-                    {
-                        CreateCardCaption("Dark mode"),
-                        new Switch { VerticalOptions = LayoutOptions.Center }
-                            .Bind(Switch.IsToggledProperty, nameof(SettingsViewModel.IsDarkMode))
-                            .Invoke(s => SemanticProperties.SetDescription(s, "Dark mode"))
-                            .GlassSwitch()
-                    }
-                }
-                .Column(1)
+                new Switch { VerticalOptions = LayoutOptions.Center }
+                    .Bind(Switch.IsToggledProperty, nameof(SettingsViewModel.IsDarkMode))
+                    .Invoke(s => SemanticProperties.SetDescription(s, "Dark mode"))
+                    .GlassSwitch()
+                    .Column(1)
+            }
+        });
+    }
+
+    private View CreateIdentityCard()
+    {
+        return CreateCard(new VerticalStackLayout
+        {
+            Spacing = AppLayout.SpacingExtraSmall,
+            VerticalOptions = LayoutOptions.Center,
+            Children =
+            {
+                new Label { Text = "Synesthesia Audio", FontSize = AppFontSizes.GroupTitle, FontAttributes = AppFonts.Bold }
+                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark),
+                CreateCardCaption("ASMR \u00B7 Voice drama"),
+                CreateCardCaption(_viewModel.AppVersionText),
+
+                GlassTheme.PillButton("About & Sources", AppFontSizes.Caption)
+                    .Bind(Button.CommandProperty, nameof(SettingsViewModel.OpenAboutCommand))
+                    .Invoke(b => b.HorizontalOptions = LayoutOptions.Start)
             }
         });
     }
@@ -379,10 +396,19 @@ public class SettingsPage : ContentPage
                     .Bind(VisualElement.IsVisibleProperty, nameof(SettingsViewModel.IsSecureStorageWarningVisible))
                     .AppThemeBinding(Label.TextColorProperty, AppColors.DangerLight, AppColors.DangerDark),
 
-                GlassTheme.PillButton("Test Translation", AppFontSizes.Body, accent: true)
-                    .Bind(Button.CommandProperty, nameof(SettingsViewModel.TestTranslationCommand))
-                    .Bind(Button.IsEnabledProperty, nameof(SettingsViewModel.IsTestingTranslation), converter: new Converters.InvertedBoolConverter())
-                    .Invoke(b => b.HorizontalOptions = LayoutOptions.Start),
+                new HorizontalStackLayout
+                {
+                    Spacing = AppLayout.SpacingLarge,
+                    Children =
+                    {
+                        GlassTheme.PillButton("Save Translation", AppFontSizes.Body, accent: true)
+                            .Bind(Button.CommandProperty, nameof(SettingsViewModel.SaveTranslationSettingsCommand)),
+
+                        GlassTheme.PillButton("Test Translation", AppFontSizes.Body)
+                            .Bind(Button.CommandProperty, nameof(SettingsViewModel.TestTranslationCommand))
+                            .Bind(Button.IsEnabledProperty, nameof(SettingsViewModel.IsTestingTranslation), converter: new Converters.InvertedBoolConverter())
+                    }
+                },
 
                 // Without visible motion a slow provider looks frozen.
                 new ActivityIndicator { HeightRequest = 20, WidthRequest = 20 }
@@ -437,12 +463,14 @@ public class SettingsPage : ContentPage
                 CreateCardTitle("Tag & Genre Management"),
                 CreateCardCaption("Maintain the Japanese-to-English tag dictionary used by the library"),
 
-                new HorizontalStackLayout
+                new FlexLayout
                 {
-                    Spacing = AppLayout.SpacingLarge,
+                    Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap,
+                    Direction = Microsoft.Maui.Layouts.FlexDirection.Row,
                     Children =
                     {
                         GlassTheme.PillButton("Manage Tag Mappings", AppFontSizes.Body, accent: true)
+                            .Invoke(b => b.Margin = new Thickness(0, 0, AppLayout.SpacingLarge, AppLayout.SpacingSmall))
                             .Invoke(b => b.Clicked += async (_, _) =>
                             {
                                 try
@@ -458,16 +486,25 @@ public class SettingsPage : ContentPage
                             }),
 
                         GlassTheme.PillButton("Clean & Reset Bad Tags", AppFontSizes.Body)
+                            .Invoke(b => b.Margin = new Thickness(0, 0, 0, AppLayout.SpacingSmall))
                             .Invoke(b => b.Clicked += async (_, _) =>
                             {
+                                if (!b.IsEnabled) return;
+                                b.IsEnabled = false;
                                 try
                                 {
-                                    await Services.TagCleanup.RunAsync(cacheService, tagService, mainViewModel.InitializeAsync);
+                                    await Task.Run(() => cacheService.CleanAndReMapAllWorkGenres(tagService));
+                                    mainViewModel.RefreshFromCache();
                                     await DisplayAlert("Tags Cleaned", Services.TagCleanup.SuccessMessage, "OK");
                                 }
                                 catch (Exception ex)
                                 {
                                     _logger.LogError(ex, "Tag clean failed");
+                                    await DisplayAlert("Tag Cleanup Failed", ex.Message, "OK");
+                                }
+                                finally
+                                {
+                                    b.IsEnabled = true;
                                 }
                             })
                     }

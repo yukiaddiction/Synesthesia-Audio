@@ -15,7 +15,7 @@ namespace Synesthesia_Audio.Views.Components;
 /// <summary>Desktop player dock; the compact layout uses <see cref="Views.FloatingPlayerBar"/> instead.</summary>
 public sealed class TransportDock : Border
 {
-    public TransportDock(AudioService audioService)
+    public TransportDock(AudioService audioService, LibraryCacheService? cacheService = null)
     {
         AutomationId = "TransportDock";
         VerticalOptions = LayoutOptions.End;
@@ -24,9 +24,20 @@ public sealed class TransportDock : Border
         Padding = new Thickness(14, 10);
         BindingContext = audioService;
 
-        var nowPlaying = new HorizontalStackLayout
+        var buffering = new ActivityIndicator
         {
-            Spacing = AppLayout.SpacingLarge,
+            WidthRequest = 18,
+            HeightRequest = 18,
+            VerticalOptions = LayoutOptions.Center
+        }
+        .AppThemeBinding(ActivityIndicator.ColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
+        .Bind(ActivityIndicator.IsRunningProperty, nameof(AudioService.IsBuffering))
+        .Bind(VisualElement.IsVisibleProperty, nameof(AudioService.IsBuffering));
+
+        var nowPlaying = new Grid
+        {
+            ColumnDefinitions = Columns.Define(Auto, Star, Auto),
+            ColumnSpacing = AppLayout.SpacingLarge,
             VerticalOptions = LayoutOptions.Center,
             Children =
             {
@@ -40,8 +51,8 @@ public sealed class TransportDock : Border
                     BackgroundColor = AppColors.CoverPlaceholder,
                     Content = new Image { Aspect = Aspect.AspectFill }
                         .Bind(Image.SourceProperty, $"{nameof(AudioService.CurrentTrack)}.{nameof(Track.CoverImagePath)}",
-                            converter: new CoverThumbnailConverter { Edge = Synesthesia_Audio.Core.CoverThumbnails.SmallEdge })
-                },
+                            converter: CoverThumbnailConverter.Small)
+                }.Column(0),
 
                 new VerticalStackLayout
                 {
@@ -58,7 +69,7 @@ public sealed class TransportDock : Border
                             MaxLines = 1
                         }
                         .Bind(Label.TextProperty, nameof(AudioService.QueuePositionText))
-                        .Bind(VisualElement.IsVisibleProperty, nameof(AudioService.QueuePositionText), converter: new EmptyStringToFalseConverter())
+                        .Bind(VisualElement.IsVisibleProperty, nameof(AudioService.QueuePositionText), converter: EmptyStringToFalseConverter.Instance)
                         .AppThemeBinding(Label.TextColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark),
 
                         new Label { FontSize = AppFontSizes.FloatingPlayerTitle, FontAttributes = AppFonts.Bold, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
@@ -74,16 +85,48 @@ public sealed class TransportDock : Border
                             MaxLines = 1
                         }
                         .Bind(Label.TextProperty, $"{nameof(AudioService.CurrentTrack)}.{nameof(Track.VoiceActors)}", stringFormat: "CV \u00B7 {0}")
-                        .Bind(VisualElement.IsVisibleProperty, $"{nameof(AudioService.CurrentTrack)}.{nameof(Track.VoiceActors)}", converter: new EmptyStringToFalseConverter())
+                        .Bind(VisualElement.IsVisibleProperty, $"{nameof(AudioService.CurrentTrack)}.{nameof(Track.VoiceActors)}", converter: EmptyStringToFalseConverter.Instance)
                         .AppThemeBinding(Label.TextColorProperty, AppColors.TextFormLabelLight, AppColors.TextFormLabelDark),
 
                         new Label { FontSize = AppFontSizes.DetailText }
                             .Bind(Label.TextProperty, nameof(AudioService.PlaybackProgressText))
                             .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark)
                     }
-                }
+                }.Column(1),
+
+                buffering.Column(2)
             }
         };
+
+        if (cacheService != null)
+        {
+            nowPlaying.GestureRecognizers.Add(new TapGestureRecognizer
+            {
+                Command = new Command(async () =>
+                {
+                    try
+                    {
+                        var folderPath = audioService.CurrentAlbumFolderPath;
+                        if (string.IsNullOrEmpty(folderPath)) return;
+                        var work = cacheService.GetWork(folderPath);
+                        if (work == null) return;
+                        var shell = Shell.Current;
+                        if (shell == null) return;
+                        if (shell.CurrentPage is AlbumPage currentAlbum &&
+                            currentAlbum.BindingContext is ViewModels.AlbumViewModel vm &&
+                            string.Equals(vm.Album?.FolderPath, work.FolderPath, StringComparison.OrdinalIgnoreCase))
+                            return;
+
+                        await NavigationGuard.RunAsync(() =>
+                            shell.GoToAsync(nameof(AlbumPage), new Dictionary<string, object> { { "Album", work } }));
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"TransportDock tap navigation failed: {ex.Message}");
+                    }
+                })
+            });
+        }
 
         var transport = TransportControls.BuildButtons("Dock", AppLayout.SpacingLarge, playButtonSize: 42);
 
@@ -115,29 +158,44 @@ public sealed class TransportDock : Border
         SemanticProperties.SetDescription(volumeSlider, "Volume");
         SemanticProperties.SetHint(volumeSlider, "Adjusts playback volume");
 
+        var videoToggle = GlassTheme.IconButton("\uD83C\uDFAC", AppFontSizes.ButtonMedium, 32)
+            .Bind(Button.CommandProperty, nameof(AudioService.ToggleVideoVisibilityCommand))
+            .Bind(VisualElement.IsVisibleProperty, nameof(AudioService.IsVideoTrack))
+            .Invoke(b => b.AutomationId = "DockVideoToggleButton")
+            .Invoke(b => SemanticProperties.SetDescription(b, "Toggle video overlay"));
+
+        var fullScreen = GlassTheme.IconButton("\u26F6", AppFontSizes.ButtonMedium, 32)
+            .Bind(Button.CommandProperty, nameof(AudioService.ToggleFullScreenCommand))
+            .Bind(VisualElement.IsVisibleProperty, nameof(AudioService.IsVideoTrack))
+            .Invoke(b => b.AutomationId = "DockFullScreenButton")
+            .Invoke(b => SemanticProperties.SetDescription(b, "Toggle full screen"));
+
         var loop = GlassTheme.IconButton(string.Empty, AppFontSizes.ButtonSmall, 32)
             .Bind(Button.TextProperty, nameof(AudioService.LoopModeText))
             .Bind(Button.CommandProperty, nameof(AudioService.ToggleLoopCommand))
             .Invoke(b => b.AutomationId = "DockLoopButton")
-            .Invoke(b => b.WidthRequest = 78);
+            .Invoke(b => b.WidthRequest = 84)
+            .Invoke(b => SemanticProperties.SetDescription(b, "Toggle loop mode"));
         ToolTipProperties.SetText(loop, "Loop mode");
 
         var stop = GlassTheme.IconButton("\u2715", AppFontSizes.ButtonLarge, 32)
             .Bind(Button.CommandProperty, nameof(AudioService.StopCommand))
-            .Invoke(b => b.AutomationId = "DockStopButton");
+            .Invoke(b => b.AutomationId = "DockStopButton")
+            .Invoke(b => SemanticProperties.SetDescription(b, "Stop playback"));
         ToolTipProperties.SetText(stop, "Stop");
 
         var volume = new HorizontalStackLayout
         {
             Spacing = AppLayout.SpacingSmall,
             VerticalOptions = LayoutOptions.Center,
-            Children = { mute, volumeSlider, loop, stop }
+            Children = { videoToggle, fullScreen, mute, volumeSlider, loop, stop }
         };
 
         Content = new Grid
         {
-            ColumnDefinitions = Columns.Define(new GridLength(300), Star, Auto),
-            ColumnSpacing = AppLayout.SpacingSection,
+            // Proportional columns so the center transport/waveform never clip at the 1000px wide breakpoint.
+            ColumnDefinitions = Columns.Define(new GridLength(0.9, GridUnitType.Star), new GridLength(1.1, GridUnitType.Star), Auto),
+            ColumnSpacing = AppLayout.SpacingLarge,
             Children =
             {
                 nowPlaying.Column(0),

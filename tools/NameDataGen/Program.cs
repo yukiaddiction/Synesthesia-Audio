@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 
@@ -20,11 +21,10 @@ internal static class Program
         var output = GetArg(args, "--output");
         var meta = GetArg(args, "--meta");
         var created = GetArg(args, "--created");
-        var ipadicHash = GetArg(args, "--ipadic-hash");
 
         if (input is null || output is null)
         {
-            Console.Error.WriteLine("usage: NameDataGen --input <JMnedict.xml> --output <name_readings.tsv.gz> [--meta <meta.json>] [--created yyyy-MM-dd] [--ipadic-hash <sha256>]");
+            Console.Error.WriteLine("usage: NameDataGen --input <JMnedict.xml> --output <name_readings.tsv.gz> [--meta <meta.json>] [--created yyyy-MM-dd]");
             return 2;
         }
 
@@ -90,7 +90,7 @@ internal static class Program
             else if (trimmed.StartsWith("<reb>", StringComparison.Ordinal)) reb ??= TagText(trimmed);
             else if (trimmed.StartsWith("<name_type>", StringComparison.Ordinal))
             {
-                var type = TagText(trimmed);
+                var type = NameTypeText(trimmed);
                 if (type.Length > 0) types.Add(type);
             }
             else if (trimmed.StartsWith("<trans_det>", StringComparison.Ordinal)) romaji ??= TagText(trimmed);
@@ -142,9 +142,7 @@ internal static class Program
                 candidates = candidateCount,
                 compressedBytes = gzipped.Length,
                 rawBytes = raw.Length,
-                sha256 = sha,
-                // Lets the app reject a swapped IPADIC archive before extracting it.
-                ipadicSha256 = string.IsNullOrWhiteSpace(ipadicHash) ? null : ipadicHash.ToLowerInvariant()
+                sha256 = sha
             }, new JsonSerializerOptions { WriteIndented = true });
 
             File.WriteAllText(meta, payload);
@@ -160,18 +158,27 @@ internal static class Program
         var start = line.IndexOf('>');
         var end = line.LastIndexOf('<');
         if (start < 0 || end <= start) return string.Empty;
+        return WebUtility.HtmlDecode(line[(start + 1)..end]).Trim();
+    }
+
+    // JMnedict encodes <name_type> using custom DTD entity tokens such as &surname; or &fem;.
+    private static string NameTypeText(string line)
+    {
+        var start = line.IndexOf('>');
+        var end = line.LastIndexOf('<');
+        if (start < 0 || end <= start) return string.Empty;
         return line[(start + 1)..end].Replace("&", string.Empty).Replace(";", string.Empty).Trim();
     }
 
     private static int ScoreFor(List<string> types)
     {
-        // Type priority only. A multi-type bonus was tried and picked Denchuu for 田中, so variant ordering
+        // Type priority only (max, not sum). A multi-type sum picked Denchuu for 田中, so variant ordering
         // is left to the romanisation-spread signal.
         var score = 0;
 
         foreach (var type in types)
         {
-            score += type switch
+            var typeScore = type switch
             {
                 "surname" => 5,
                 "given" => 4,
@@ -180,6 +187,7 @@ internal static class Program
                 "place" => 0,
                 _ => 0
             };
+            if (typeScore > score) score = typeScore;
         }
 
         return score;

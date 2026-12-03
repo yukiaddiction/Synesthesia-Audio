@@ -79,17 +79,15 @@ public class AlbumCardView : Border
             HorizontalOptions = LayoutOptions.End,
             VerticalOptions = LayoutOptions.Start,
             Margin = new Thickness(10),
-            BackgroundColor = AppColors.PrimaryLight,
             IsVisible = false,
             Content = new Label
             {
                 Text = "\u25CF  NOW",
                 FontSize = AppFontSizes.Overline,
                 FontAttributes = AppFonts.Bold,
-                CharacterSpacing = 1.0,
-                TextColor = Colors.White
-            }
-        };
+                CharacterSpacing = 1.0
+            }.AppThemeBinding(Label.TextColorProperty, Colors.White, AppColors.TextPrimaryLight)
+        }.AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
         nowPlaying.SetBinding(VisualElement.IsVisibleProperty, NowPlayingBinding(audioService));
 
         // Otherwise a work whose metadata couldn't be fetched looks identical to a complete one.
@@ -123,12 +121,12 @@ public class AlbumCardView : Border
         var castRow = CreditRow("CV", nameof(WorkMetadata.VA),
             AppColors.PrimaryLight, AppColors.PrimaryDark,
             AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
-        castRow.Bind(VisualElement.IsVisibleProperty, nameof(WorkMetadata.VA), converter: new EmptyStringToFalseConverter());
+        castRow.Bind(VisualElement.IsVisibleProperty, nameof(WorkMetadata.VA), converter: EmptyStringToFalseConverter.Instance);
 
         var circleRow = CreditRow("CIRCLE", nameof(WorkMetadata.Circle),
             AppColors.StrokeLight, AppColors.StrokeDark,
             AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
-        circleRow.Bind(VisualElement.IsVisibleProperty, nameof(WorkMetadata.Circle), converter: new EmptyStringToFalseConverter());
+        circleRow.Bind(VisualElement.IsVisibleProperty, nameof(WorkMetadata.Circle), converter: EmptyStringToFalseConverter.Instance);
         circleRow.Margin = new Thickness(0, 3, 0, 0);
 
         var title = new Label
@@ -164,11 +162,29 @@ public class AlbumCardView : Border
             WidthRequest = 3,
             HorizontalOptions = LayoutOptions.Start,
             VerticalOptions = LayoutOptions.Fill,
-            Color = AppColors.PrimaryLight,
             IsVisible = false,
             InputTransparent = true
-        };
+        }.AppThemeBinding(BoxView.ColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
         playingBar.SetBinding(VisualElement.IsVisibleProperty, NowPlayingBinding(audioService));
+
+        // Subtle top selection ring so the wide desktop grid clearly shows which work is in the preview pane.
+        var selectedRing = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassCardRadius },
+            StrokeThickness = 2,
+            BackgroundColor = Colors.Transparent,
+            IsVisible = false,
+            InputTransparent = true
+        }.AppThemeBinding(Border.StrokeProperty, new SolidColorBrush(AppColors.PrimaryLight), new SolidColorBrush(AppColors.PrimaryDark));
+        selectedRing.SetBinding(VisualElement.IsVisibleProperty, new MultiBinding
+        {
+            Bindings =
+            {
+                new Binding($"{nameof(MainViewModel.SelectedWork)}.{nameof(WorkMetadata.FolderPath)}", source: viewModel),
+                new Binding(nameof(WorkMetadata.FolderPath))
+            },
+            Converter = FolderPathMatchConverter.Instance
+        });
 
         var body = new Grid
         {
@@ -181,7 +197,9 @@ public class AlbumCardView : Border
         };
 
         Grid.SetRowSpan(playingBar, 2);
+        Grid.SetRowSpan(selectedRing, 2);
         body.Children.Add(playingBar);
+        body.Children.Add(selectedRing);
         Content = body;
 
         // No resting shadow on virtualised grid items for performance; only the hovered card gets one.
@@ -256,6 +274,14 @@ public class AlbumCardView : Border
     }
 
     /// <summary>Both the "NOW" pill and the left accent use this, so the two can never disagree.</summary>
+    protected override void OnBindingContextChanged()
+    {
+        base.OnBindingContextChanged();
+        // Reset hover state when the CollectionView recycles this card while scrolling under the cursor.
+        ClearValue(VisualElement.ShadowProperty);
+        Scale = 1.0;
+    }
+
     private static MultiBinding NowPlayingBinding(AudioService audioService) => new()
     {
         Bindings =
@@ -263,7 +289,7 @@ public class AlbumCardView : Border
             new Binding(nameof(AudioService.NowPlayingFolderPath), source: audioService),
             new Binding(nameof(WorkMetadata.FolderPath))
         },
-        Converter = new FolderPathMatchConverter()
+        Converter = FolderPathMatchConverter.Instance
     };
 
     private void ApplyHover(bool isHovered)

@@ -30,10 +30,38 @@ internal static class FileLogWriter
         return true;
     }
 
+    private static readonly object FileLock = new();
+
     public static void Enqueue(string line)
     {
         _ = ConsumerStarted.Value;
         Channel.Writer.TryWrite(line);
+    }
+
+    /// <summary>Drains currently queued log lines synchronously for shutdown or fatal crash handlers.</summary>
+    public static void FlushSync()
+    {
+        var lines = new List<string>();
+        while (Channel.Reader.TryRead(out var line))
+            lines.Add(line);
+
+        if (lines.Count == 0) return;
+
+        try
+        {
+            lock (FileLock)
+            {
+                var logDirectory = Path.Combine(FileSystem.AppDataDirectory, "logs");
+                Directory.CreateDirectory(logDirectory);
+                var logPath = Path.Combine(logDirectory, "app.log");
+                RotateIfNeeded(logDirectory, logPath);
+                File.AppendAllText(logPath, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"FileLogWriter FlushSync failed: {ex.Message}");
+        }
     }
 
     private static async Task ConsumeAsync()
@@ -64,23 +92,26 @@ internal static class FileLogWriter
         }
     }
 
-    private static async Task FlushAsync(List<string> lines)
+    private static Task FlushAsync(List<string> lines)
     {
         try
         {
-            var logDirectory = Path.Combine(FileSystem.AppDataDirectory, "logs");
-            Directory.CreateDirectory(logDirectory);
+            lock (FileLock)
+            {
+                var logDirectory = Path.Combine(FileSystem.AppDataDirectory, "logs");
+                Directory.CreateDirectory(logDirectory);
 
-            var logPath = Path.Combine(logDirectory, "app.log");
-            RotateIfNeeded(logDirectory, logPath);
+                var logPath = Path.Combine(logDirectory, "app.log");
+                RotateIfNeeded(logDirectory, logPath);
 
-            await File.AppendAllTextAsync(logPath, string.Join(Environment.NewLine, lines) + Environment.NewLine)
-                .ConfigureAwait(false);
+                File.AppendAllText(logPath, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+            }
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"FileLogWriter write failed: {ex.Message}");
         }
+        return Task.CompletedTask;
     }
 
     private static void RotateIfNeeded(string logDirectory, string logPath)
@@ -114,14 +145,17 @@ internal static class FileLogWriter
     {
         try
         {
-            var logDirectory = Path.Combine(FileSystem.AppDataDirectory, "logs");
-            if (!Directory.Exists(logDirectory)) return;
-
-            var cutoff = DateTime.Now.AddDays(-retentionDays);
-            foreach (var file in Directory.GetFiles(logDirectory, "app*.log"))
+            lock (FileLock)
             {
-                var info = new FileInfo(file);
-                if (info.LastWriteTime < cutoff) info.Delete();
+                var logDirectory = Path.Combine(FileSystem.AppDataDirectory, "logs");
+                if (!Directory.Exists(logDirectory)) return;
+
+                var cutoff = DateTime.Now.AddDays(-retentionDays);
+                foreach (var file in Directory.GetFiles(logDirectory, "app*.log"))
+                {
+                    var info = new FileInfo(file);
+                    if (info.LastWriteTime < cutoff) info.Delete();
+                }
             }
         }
         catch (Exception ex)

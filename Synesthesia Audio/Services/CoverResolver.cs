@@ -19,12 +19,21 @@ public static class CoverResolver
 
         if (!string.IsNullOrEmpty(productId))
         {
-            return Path.Combine(coversDirectory, $"{productId}_cover.jpg");
+            var safeId = SanitizeFileToken(productId);
+            if (!string.IsNullOrEmpty(safeId))
+                return Path.Combine(coversDirectory, $"{safeId}_cover.jpg");
         }
 
-        var cleanPath = string.Concat(workPath.Split(Path.GetInvalidFileNameChars()));
-        if (cleanPath.Length > 50) cleanPath = cleanPath.Substring(cleanPath.Length - 50);
-        return Path.Combine(coversDirectory, $"cover_{cleanPath}.jpg");
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(workPath ?? string.Empty)))[..16].ToLowerInvariant();
+        return Path.Combine(coversDirectory, $"cover_{hash}.jpg");
+    }
+
+    private static string SanitizeFileToken(string raw)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = string.Concat(raw.Where(c => c != '/' && c != '\\' && c != '.' && !invalid.Contains(c)));
+        return cleaned;
     }
 
     public static string? ChooseBestLocal(string folderPath)

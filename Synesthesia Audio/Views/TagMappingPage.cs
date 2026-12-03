@@ -65,6 +65,8 @@ public class TagMappingPage : ContentPage
         var cleanBtn = GlassTheme.PillButton("Clean & Reset Bad Tags", AppFontSizes.Body, height: AppLayout.ButtonHeightCompact);
         cleanBtn.Clicked += async (_, _) =>
         {
+            if (!cleanBtn.IsEnabled) return;
+            cleanBtn.IsEnabled = false;
             try
             {
                 await _viewModel.CleanAndResetAsync();
@@ -74,6 +76,11 @@ public class TagMappingPage : ContentPage
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Tag clean failed");
+                await DisplayAlert("Tag Cleanup Failed", ex.Message, "OK");
+            }
+            finally
+            {
+                cleanBtn.IsEnabled = true;
             }
         };
 
@@ -180,7 +187,10 @@ public class TagMappingPage : ContentPage
         _emptyLabel.IsVisible = _viewModel.IsEmpty;
     }
 
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        _searchDebounce?.Dispose();
+        _searchDebounce = null;
+    }
 }
-
-/// <summary>Gives the CollectionView an item type to bind to.</summary>
-public sealed record TagMappingRow(string Key, string Value);

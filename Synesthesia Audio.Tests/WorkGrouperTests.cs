@@ -32,6 +32,16 @@ public sealed class WorkGrouperTests
     public void A_directory_outside_the_work_folder_has_no_subalbum()
     {
         Assert.Null(WorkGrouper.GetSubAlbumName(@"D:\elsewhere\RJ999999\CD1", @"C:\lib\RJ123456"));
+        // Sibling directory sharing a prefix must not falsely match as a sub-album.
+        Assert.Null(WorkGrouper.GetSubAlbumName(@"C:\lib\RJ1234567\CD1", @"C:\lib\RJ123456"));
+    }
+
+    [Fact]
+    public void Natural_comparison_orders_numeric_tracks_human_first()
+    {
+        var tracks = new[] { "Track 10", "Track 2", "Track 1", "Track 20", "Track 3" };
+        Array.Sort(tracks, WorkGrouper.CompareNatural);
+        Assert.Equal(new[] { "Track 1", "Track 2", "Track 3", "Track 10", "Track 20" }, tracks);
     }
 
     [Fact]

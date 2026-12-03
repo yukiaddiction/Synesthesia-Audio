@@ -92,7 +92,9 @@ public partial class SettingsViewModel : BaseViewModel
     public bool IsSecureStorageWarningVisible => !string.IsNullOrEmpty(_settingsService.SecureStoreWarning);
 
     public string BatteryStatusText => IsBatteryExempt ? "Stably Unrestricted" : "Optimized (May stop)";
-    public Color BatteryStatusColor => IsBatteryExempt ? Colors.Green : Colors.Orange;
+    public Color BatteryStatusColor => IsBatteryExempt
+        ? (IsDarkMode ? Styles.AppColors.SuccessDark : Styles.AppColors.SuccessLight)
+        : (IsDarkMode ? Styles.AppColors.WarningDark : Styles.AppColors.WarningLight);
 
 #if ANDROID
     public bool IsBatteryCardVisible => true;
@@ -117,6 +119,12 @@ public partial class SettingsViewModel : BaseViewModel
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<SettingsViewModel>();
         BaseAudioFolderPath = _settingsService.CurrentSettings.BaseAudioFolderPath;
+        _cachedLocalPath = !string.IsNullOrEmpty(_settingsService.CurrentSettings.LocalAudioFolderPath)
+            ? _settingsService.CurrentSettings.LocalAudioFolderPath
+            : (Synesthesia_Audio.Core.StorageTypes.IsLocal(_settingsService.CurrentSettings.StorageType) ? BaseAudioFolderPath : string.Empty);
+        _cachedCloudPath = !string.IsNullOrEmpty(_settingsService.CurrentSettings.CloudAudioFolderPath)
+            ? _settingsService.CurrentSettings.CloudAudioFolderPath
+            : (Synesthesia_Audio.Core.StorageTypes.IsWebDav(_settingsService.CurrentSettings.StorageType) ? BaseAudioFolderPath : string.Empty);
         IsDarkMode = _settingsService.CurrentSettings.IsDarkMode;
         TranslateDlsiteTags = _settingsService.CurrentSettings.TranslateDlsiteTags;
         StorageType = _settingsService.CurrentSettings.StorageType;
@@ -132,56 +140,69 @@ public partial class SettingsViewModel : BaseViewModel
         UpdateSelectionStates();
         _suppressInstantSave = false;
 
-        LogSummary = _logService.GetLogSummary();
+        RefreshLogSummaryAsync();
         CheckBatteryStatus();
-        _ = LoadPasswordIntoFormAsync();
-        _ = LoadTranslationKeyIntoFormAsync();
+        _ = LoadSettingsAndSecretsAsync();
 
         _logger.LogInformation("SettingsViewModel initialized — storage: {Storage}, darkMode: {DarkMode}, translateTags: {TranslateTags}, translation: {Provider}",
             StorageType, IsDarkMode, TranslateDlsiteTags, TranslationProvider);
     }
 
-    private async Task LoadPasswordIntoFormAsync()
+    private void RefreshLogSummaryAsync()
     {
-        try
+        _ = Task.Run(() =>
         {
-            await _settingsService.EnsurePasswordLoadedAsync();
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                if (string.IsNullOrEmpty(CloudPassword))
-                    CloudPassword = _settingsService.CurrentSettings.CloudPassword;
-            });
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to load cloud password into settings form");
-        }
+            var summary = _logService.GetLogSummary();
+            MainThread.BeginInvokeOnMainThread(() => LogSummary = summary);
+        });
     }
 
-    private async Task LoadTranslationKeyIntoFormAsync()
+    private async Task LoadSettingsAndSecretsAsync()
     {
         try
         {
-            await _settingsService.EnsureApiKeyLoadedAsync();
+            await _settingsService.Loaded.ConfigureAwait(false);
+            await _settingsService.EnsurePasswordLoadedAsync().ConfigureAwait(false);
+            await _settingsService.EnsureApiKeyLoadedAsync().ConfigureAwait(false);
+
+            var current = _settingsService.GetSettingsSnapshot();
             MainThread.BeginInvokeOnMainThread(() =>
             {
-                if (string.IsNullOrEmpty(TranslationApiKey))
-                    TranslationApiKey = _settingsService.CurrentSettings.TranslationApiKey;
-
-                OnPropertyChanged(nameof(SecureStorageWarning));
-                OnPropertyChanged(nameof(IsSecureStorageWarningVisible));
+                _suppressInstantSave = true;
+                try
+                {
+                    if (string.IsNullOrEmpty(BaseAudioFolderPath)) BaseAudioFolderPath = current.BaseAudioFolderPath;
+                    if (string.IsNullOrEmpty(CloudServerUrl)) CloudServerUrl = current.CloudServerUrl;
+                    if (string.IsNullOrEmpty(CloudUsername)) CloudUsername = current.CloudUsername;
+                    if (string.IsNullOrEmpty(CloudPassword)) CloudPassword = current.CloudPassword;
+                    if (string.IsNullOrEmpty(TranslationApiKey)) TranslationApiKey = current.TranslationApiKey;
+                    if (string.IsNullOrEmpty(TranslationCustomBaseUrl)) TranslationCustomBaseUrl = current.TranslationCustomBaseUrl;
+                    if (string.IsNullOrEmpty(TranslationCustomAuthHeader)) TranslationCustomAuthHeader = current.TranslationCustomAuthHeader;
+                    if (string.IsNullOrEmpty(TranslationCustomAuthScheme)) TranslationCustomAuthScheme = current.TranslationCustomAuthScheme;
+                    UpdateSelectionStates();
+                    OnPropertyChanged(nameof(SecureStorageWarning));
+                    OnPropertyChanged(nameof(IsSecureStorageWarningVisible));
+                }
+                finally
+                {
+                    _suppressInstantSave = false;
+                }
             });
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to load translation API key into settings form");
+            _logger.LogWarning(ex, "Failed to finish loading settings/secrets into form");
         }
     }
 
     public void RefreshStatus()
     {
-        LogSummary = _logService.GetLogSummary();
+        RefreshLogSummaryAsync();
         CheckBatteryStatus();
+        // Sync folder path if MainViewModel picked one directly.
+        var savedPath = _settingsService.CurrentSettings.BaseAudioFolderPath;
+        if (!string.IsNullOrEmpty(savedPath) && string.IsNullOrEmpty(BaseAudioFolderPath))
+            BaseAudioFolderPath = savedPath;
         OnPropertyChanged(nameof(SecureStorageWarning));
         OnPropertyChanged(nameof(IsSecureStorageWarningVisible));
         _logger.LogDebug("Settings status refreshed — logs: {LogSummary}, batteryExempt: {BatteryExempt}", LogSummary, IsBatteryExempt);
@@ -219,8 +240,63 @@ public partial class SettingsViewModel : BaseViewModel
     /// Tests the typed (unsaved) config by passing it explicitly, so shared settings never hold an unsaved state.
     /// </summary>
     [RelayCommand]
+    private async Task SaveTranslationSettingsAsync()
+    {
+        if (!await ValidateTranslationEndpointAsync()) return;
+
+        _settingsService.UpdateSettings(s =>
+        {
+            s.TranslationProvider = TranslationProvider;
+            s.TranslationApiKey = TranslationApiKey;
+            s.TranslationCustomBaseUrl = TranslationCustomBaseUrl;
+            s.TranslationCustomAuthHeader = TranslationCustomAuthHeader;
+            s.TranslationCustomAuthScheme = TranslationCustomAuthScheme;
+        });
+
+        TranslationStatus = "Translation settings saved.";
+        _logger.LogInformation("Translation settings saved — provider: {Provider}", TranslationProvider);
+    }
+
+    private async Task<bool> ValidateTranslationEndpointAsync()
+    {
+        if (!string.Equals(TranslationProvider, TranslationProviders.Custom, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var url = TranslationCustomBaseUrl?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(url))
+        {
+            await _dialog.AlertAsync("Missing Endpoint URL", "Enter a Base URL for the Custom translation provider.", "OK");
+            return false;
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out _))
+        {
+            await _dialog.AlertAsync("Invalid URL", "The Custom translation Base URL is not a valid absolute URL.", "OK");
+            return false;
+        }
+
+        if (!Synesthesia_Audio.Core.EndpointUrl.IsSecureOrLocal(url))
+        {
+            await _dialog.AlertAsync("HTTPS Required",
+                "Custom translation endpoints must use https:// (plain http:// is only allowed for localhost) so your API key is never sent in cleartext.", "OK");
+            return false;
+        }
+
+        return true;
+    }
+
+    [RelayCommand]
     private async Task TestTranslationAsync()
     {
+        if (!await ValidateTranslationEndpointAsync()) return;
+
+        if (!string.Equals(TranslationProvider, TranslationProviders.GTranslate, StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(TranslationApiKey))
+        {
+            TranslationStatus = "Enter an API key before testing.";
+            return;
+        }
+
         var probeConfig = new TranslationConfig(
             TranslationProvider, TranslationApiKey, TranslationCustomBaseUrl,
             TranslationCustomAuthHeader, TranslationCustomAuthScheme);
@@ -235,7 +311,7 @@ public partial class SettingsViewModel : BaseViewModel
             if (_translationService.RateLimitRemaining is { } wait)
                 TranslationStatus = $"Rate limited — try again in {(int)Math.Ceiling(wait.TotalSeconds)} seconds.";
             else if (!string.IsNullOrWhiteSpace(translated))
-                TranslationStatus = $"OK via {_translationService.ActiveProviderName}: {translated}";
+                TranslationStatus = $"OK via {TranslationProvider}: {translated}";
             else
                 TranslationStatus = _translationService.LastError ?? "No translation returned.";
         }
@@ -256,11 +332,30 @@ public partial class SettingsViewModel : BaseViewModel
         IsWebDavSelected = Synesthesia_Audio.Core.StorageTypes.IsWebDav(StorageType);
     }
 
+    private string _cachedLocalPath = string.Empty;
+    private string _cachedCloudPath = string.Empty;
+
     partial void OnStorageTypeChanged(string value)
     {
+        var previousIsWebDav = IsWebDavSelected;
         UpdateSelectionStates();
+
         if (!_suppressInstantSave)
+        {
+            // Keep Local and WebDAV paths separate so switching modes does not leak Windows paths into WebDAV.
+            if (previousIsWebDav && !IsWebDavSelected)
+            {
+                _cachedCloudPath = BaseAudioFolderPath;
+                BaseAudioFolderPath = _cachedLocalPath;
+            }
+            else if (!previousIsWebDav && IsWebDavSelected)
+            {
+                _cachedLocalPath = BaseAudioFolderPath;
+                BaseAudioFolderPath = _cachedCloudPath;
+            }
+
             _logger.LogInformation("Storage type selection changed to {StorageType}", value);
+        }
     }
 
     partial void OnIsDarkModeChanged(bool value)
@@ -273,6 +368,7 @@ public partial class SettingsViewModel : BaseViewModel
                 Application.Current.UserAppTheme = value ? AppTheme.Dark : AppTheme.Light;
         });
 
+        OnPropertyChanged(nameof(BatteryStatusColor));
         _settingsService.UpdateSettings(s => s.IsDarkMode = value);
         _logger.LogInformation("App theme changed to {Theme}", value ? "Dark" : "Light");
     }
@@ -298,11 +394,22 @@ public partial class SettingsViewModel : BaseViewModel
             StorageType, LogRedactor.FileName(BaseAudioFolderPath), LogRedactor.Url(CloudServerUrl));
 
         if (!await ConfirmInsecureCloudUrlAsync()) return;
+        if (!await ValidateTranslationEndpointAsync()) return;
+
+        var previous = _settingsService.GetSettingsSnapshot();
+        var sourceChanged = !string.Equals(previous.StorageType, StorageType, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(previous.BaseAudioFolderPath, BaseAudioFolderPath, StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals(previous.CloudServerUrl, CloudServerUrl, StringComparison.OrdinalIgnoreCase);
+
+        if (IsWebDavSelected) _cachedCloudPath = BaseAudioFolderPath;
+        else _cachedLocalPath = BaseAudioFolderPath;
 
         // One atomic update so no reader sees settings half old, half new.
         _settingsService.UpdateSettings(s =>
         {
             s.BaseAudioFolderPath = BaseAudioFolderPath;
+            s.LocalAudioFolderPath = _cachedLocalPath;
+            s.CloudAudioFolderPath = _cachedCloudPath;
             s.IsDarkMode = IsDarkMode;
             s.TranslateDlsiteTags = TranslateDlsiteTags;
             s.StorageType = StorageType;
@@ -316,18 +423,27 @@ public partial class SettingsViewModel : BaseViewModel
             s.TranslationApiKey = TranslationApiKey;
         });
 
-        if (Application.Current != null)
+        MainThread.BeginInvokeOnMainThread(() =>
         {
-            Application.Current.UserAppTheme = IsDarkMode ? AppTheme.Dark : AppTheme.Light;
-        }
+            if (Application.Current != null)
+            {
+                Application.Current.UserAppTheme = IsDarkMode ? AppTheme.Dark : AppTheme.Light;
+            }
+        });
 
         try
         {
-            await _mainViewModel.InitializeAsync();
-            _logger.LogInformation("Library settings saved and library re-initialized");
-
-            // Confirm explicitly; a slow or empty rescan otherwise makes Save look like it did nothing.
-            await _dialog.AlertAsync("Saved", "Settings saved and the library rescanned.", "OK");
+            if (sourceChanged || _cacheService.GetAllWorks().Count == 0)
+            {
+                await _mainViewModel.ScanLibraryCommand.ExecuteAsync(null);
+                _logger.LogInformation("Library settings saved and library scan started");
+            }
+            else
+            {
+                await _mainViewModel.InitializeAsync();
+                _logger.LogInformation("Library settings saved and library refreshed");
+                await _dialog.AlertAsync("Saved", "Settings saved.", "OK");
+            }
         }
         catch (Exception ex)
         {
@@ -374,6 +490,7 @@ public partial class SettingsViewModel : BaseViewModel
     [RelayCommand]
     private async Task BrowseCloudFolderAsync()
     {
+        if (!await ConfirmInsecureCloudUrlAsync()) return;
         _logger.LogInformation("Browsing cloud folders — server: {ServerUrl}", LogRedactor.Url(CloudServerUrl));
 
         // The picker gets its own connection from the form, so it never browses with the saved (possibly stale) credentials.
@@ -407,6 +524,7 @@ public partial class SettingsViewModel : BaseViewModel
     [RelayCommand]
     private async Task TestCloudConnectionAsync()
     {
+        if (!await ConfirmInsecureCloudUrlAsync()) return;
         _logger.LogInformation("Testing WebDAV connection — server: {ServerUrl}", LogRedactor.Url(CloudServerUrl));
 
         var connection = new Services.Cloud.WebDavConnection(CloudServerUrl, CloudUsername, CloudPassword);
@@ -427,7 +545,7 @@ public partial class SettingsViewModel : BaseViewModel
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "WebDAV connection test error — server: {ServerUrl}", CloudServerUrl);
+            _logger.LogError(ex, "WebDAV connection test error — server: {ServerUrl}", LogRedactor.Url(CloudServerUrl));
             await _dialog.AlertAsync("Connection Error", $"An error occurred: {ex.Message}", "OK");
         }
     }
@@ -436,10 +554,10 @@ public partial class SettingsViewModel : BaseViewModel
     private async Task PickFolderAsync()
     {
 #if ANDROID
-        var permission = await Permissions.CheckStatusAsync<Permissions.StorageRead>();
+        var permission = await Permissions.CheckStatusAsync<AudioStoragePermission>();
         if (permission != PermissionStatus.Granted)
         {
-            permission = await Permissions.RequestAsync<Permissions.StorageRead>();
+            permission = await Permissions.RequestAsync<AudioStoragePermission>();
         }
 
         if (permission != PermissionStatus.Granted)
@@ -450,28 +568,47 @@ public partial class SettingsViewModel : BaseViewModel
         }
 #endif
 
-        var result = await FolderPicker.Default.PickAsync(default);
-        if (!result.IsSuccessful)
+        try
         {
-            _logger.LogDebug("Local folder pick cancelled or failed");
-            return;
-        }
+            var result = await FolderPicker.Default.PickAsync(default);
+            if (!result.IsSuccessful)
+            {
+                _logger.LogDebug("Local folder pick cancelled or failed");
+                return;
+            }
 
-        // Android returns a SAF tree URI ("/tree/primary:…"), which later scans can't open as a folder.
-        var folderPath = AndroidStoragePath.ToFileSystemPath(result.Folder.Path);
-        BaseAudioFolderPath = folderPath;
-        _logger.LogInformation("Local library folder picked: {Path}", LogRedactor.FileName(folderPath));
+            // Android returns a SAF tree URI ("/tree/primary:…"), which later scans can't open as a folder.
+            var folderPath = AndroidStoragePath.ToFileSystemPath(result.Folder.Path);
+            if (!Directory.Exists(folderPath))
+            {
+                await _dialog.AlertAsync("Folder Unavailable", "The selected folder could not be accessed on this device.", "OK");
+                return;
+            }
+            BaseAudioFolderPath = folderPath;
+            _logger.LogInformation("Local library folder picked: {Path}", LogRedactor.FileName(folderPath));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Local folder pick failed");
+            await _dialog.AlertAsync("Error", $"Could not pick folder: {ex.Message}", "OK");
+        }
     }
 
     [RelayCommand]
     private async Task ResetRjCacheAsync()
     {
+        if (_mainViewModel.IsScanning)
+        {
+            await _dialog.AlertAsync("Scan in Progress", "Wait for the active library scan to finish before resetting the cache.", "OK");
+            return;
+        }
+
         bool confirm = await _dialog.ConfirmAsync("Reset Cache", "Are you sure you want to clear DLsite scraping cache? This will re-scrape info on next library scan.", "Yes", "No");
         if (confirm)
         {
             _logger.LogInformation("Resetting DLsite RJ works cache");
             _cacheService.ResetRjCache();
-            await _mainViewModel.InitializeAsync();
+            _mainViewModel.RefreshFromCache();
             await _dialog.AlertAsync("Cache Cleared", "DLsite cache has been reset.", "OK");
             _logger.LogInformation("DLsite RJ works cache reset complete");
         }
@@ -491,9 +628,17 @@ public partial class SettingsViewModel : BaseViewModel
     [RelayCommand]
     private async Task CopyLogsAsync()
     {
-        await _logService.CopyLogsToClipboardAsync();
-        _logger.LogInformation("Application logs copied to clipboard");
-        await _dialog.AlertAsync("Copied", "Log content copied to clipboard.", "OK");
+        try
+        {
+            await _logService.CopyLogsToClipboardAsync();
+            _logger.LogInformation("Application logs copied to clipboard");
+            await _dialog.AlertAsync("Copied", "Log content copied to clipboard.", "OK");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Copying logs to clipboard failed");
+            await _dialog.AlertAsync("Copy Failed", $"Could not copy logs to clipboard: {ex.Message}", "OK");
+        }
     }
 
     public void CheckBatteryStatus()

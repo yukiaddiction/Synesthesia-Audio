@@ -220,4 +220,15 @@ public sealed class JsonFileStoreTests : IDisposable
         var persisted = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(_path));
         Assert.Equal("value", persisted!["pending"]);
     }
+
+    [Fact]
+    public async Task ResetWithoutSaving_is_not_overwritten_by_in_flight_load()
+    {
+        File.WriteAllText(_path, """{"stale":"disk"}""");
+        var store = new JsonFileStore<Dictionary<string, string>>(_path);
+        store.ResetWithoutSaving();
+        await store.Loaded;
+
+        Assert.Empty(store.Read(d => d.Keys.ToList()));
+    }
 }

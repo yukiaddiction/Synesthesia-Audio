@@ -38,6 +38,8 @@ public class PlaybackSessionService
         }
     }
 
+    public Task FlushAsync() => _store.FlushAsync();
+
     public Task SaveAsync(PlaybackSessionState state)
     {
         _store.Replace(state);

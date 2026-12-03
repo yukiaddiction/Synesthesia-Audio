@@ -1,4 +1,5 @@
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 
@@ -21,8 +22,8 @@ public interface ICloudProvider
 
     // An explicit connection means "use exactly these values", so Browse and Test Connection work with unsaved
     // form input without touching the saved settings.
-    Task<(bool Success, string ErrorMessage)> TestConnectionAsync(WebDavConnection? connection = null);
-    Task<List<CloudFileInfo>> ListFilesAsync(string path, WebDavConnection? connection = null);
+    Task<(bool Success, string ErrorMessage)> TestConnectionAsync(WebDavConnection? connection = null, CancellationToken cancellationToken = default);
+    Task<List<CloudFileInfo>> ListFilesAsync(string path, WebDavConnection? connection = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Whole tree in one request, or null when the server refuses <c>Depth: infinity</c> (most do by default).
@@ -35,7 +36,7 @@ public interface ICloudProvider
     /// oCIS). Only then may a rescan skip an unchanged folder without listing it.
     /// </summary>
     bool PropagatesFolderETags { get; }
-    Task<Stream> GetFileStreamAsync(string path, WebDavConnection? connection = null);
-    Task<HttpResponseMessage> GetFileResponseAsync(string path, string? rangeHeader, WebDavConnection? connection = null);
-    Task<bool> FileExistsAsync(string path, WebDavConnection? connection = null);
+    Task<Stream> GetFileStreamAsync(string path, WebDavConnection? connection = null, CancellationToken cancellationToken = default);
+    Task<HttpResponseMessage> GetFileResponseAsync(string path, string? rangeHeader, WebDavConnection? connection = null, CancellationToken cancellationToken = default);
+    Task<bool> FileExistsAsync(string path, WebDavConnection? connection = null, CancellationToken cancellationToken = default);
 }

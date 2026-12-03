@@ -93,9 +93,10 @@ public class FloatingPlayerBar : Border
                     .Invoke(b => b.AutomationId = "FullScreenButton")
                     .Invoke(b => SemanticProperties.SetDescription(b, "Toggle Full Screen")),
 
-                GlassTheme.IconButton(string.Empty, AppFontSizes.ButtonMedium, 32)
+                GlassTheme.IconButton(string.Empty, AppFontSizes.ButtonSmall, 32)
                     .Bind(Button.TextProperty, nameof(AudioService.LoopModeText))
                     .Bind(Button.CommandProperty, nameof(AudioService.ToggleLoopCommand))
+                    .Invoke(b => b.WidthRequest = 84)
                     .Invoke(b => b.AutomationId = "LoopModeButton")
                     .Invoke(b => SemanticProperties.SetDescription(b, "Toggle Loop Mode")),
 
@@ -143,12 +144,27 @@ public class FloatingPlayerBar : Border
                     var work = cache?.GetWork(folderPath);
                     if (work != null)
                     {
+                        // Avoid stacking a duplicate AlbumPage if already viewing this work.
+                        if (Shell.Current?.CurrentPage is AlbumPage currentAlbum &&
+                            currentAlbum.BindingContext is ViewModels.AlbumViewModel vm &&
+                            string.Equals(vm.Album?.FolderPath, work.FolderPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return;
+                        }
+
                         // Guarded so repeated taps don't stack copies of the album page.
-                        await NavigationGuard.RunAsync(() =>
-                            Shell.Current.GoToAsync(nameof(AlbumPage), new Dictionary<string, object> { { "Album", work } }));
+                        var shell = Shell.Current;
+                        if (shell != null)
+                        {
+                            await NavigationGuard.RunAsync(() =>
+                                shell.GoToAsync(nameof(AlbumPage), new Dictionary<string, object> { { "Album", work } }));
+                        }
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"FloatingPlayerBar tap navigation failed: {ex.Message}");
+                }
             })
         });
     }

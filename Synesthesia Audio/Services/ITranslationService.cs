@@ -6,8 +6,8 @@ public interface ITranslationService
     /// A non-null <paramref name="config"/> overrides the saved settings for this call only, so the Test button can
     /// probe unsaved values without mutating shared state.
     /// </summary>
-    Task<string> TranslateJaToEnAsync(string japaneseText, TranslationConfig? config = null);
-    Task<IReadOnlyList<string>> TranslateJaToEnBatchAsync(IReadOnlyList<string> japaneseTexts, TranslationConfig? config = null);
+    Task<string> TranslateJaToEnAsync(string japaneseText, TranslationConfig? config = null, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<string>> TranslateJaToEnBatchAsync(IReadOnlyList<string> japaneseTexts, TranslationConfig? config = null, CancellationToken cancellationToken = default);
     string ToRomaji(string japaneseText);
     bool ContainsJapanese(string text);
     string? LastError { get; }

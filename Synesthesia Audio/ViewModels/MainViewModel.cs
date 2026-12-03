@@ -12,7 +12,7 @@ using CommunityToolkit.Maui.Storage;
 
 namespace Synesthesia_Audio.ViewModels;
 
-public partial class MainViewModel : BaseViewModel
+public partial class MainViewModel : BaseViewModel, IDisposable
 {
     private readonly ScanFolderService _scanService;
     private readonly SettingsService _settingsService;
@@ -44,7 +44,7 @@ public partial class MainViewModel : BaseViewModel
     private string _searchText = string.Empty;
 
     [ObservableProperty]
-    private string _selectedFilter = "SFW";
+    private string _selectedFilter = FilterAllAge;
 
     [ObservableProperty]
     private string _sortOption = "Title A-Z";
@@ -82,18 +82,18 @@ public partial class MainViewModel : BaseViewModel
 
     public MainViewModel(ScanFolderService scanService, SettingsService settingsService, LibraryCacheService cacheService, ScanStateService scanStateService, IDialogService dialogService, INavigationService navigationService, ILogger<MainViewModel> logger)
     {
-        _logger = logger;
-        _dialog = dialogService;
-        _navigation = navigationService;
-        var savedFilter = Preferences.Get("LastSelectedFilter", FilterAllAge);
-        SelectedFilter = savedFilter;
-        Title = FilterTitle(savedFilter);
-        SortOption = Preferences.Get("LastSortOption", "Title A-Z");
-
         _scanService = scanService;
         _settingsService = settingsService;
         _cacheService = cacheService;
         _scanStateService = scanStateService;
+        _logger = logger;
+        _dialog = dialogService;
+        _navigation = navigationService;
+
+        var savedFilter = Preferences.Get("LastSelectedFilter", FilterAllAge);
+        _selectedFilter = savedFilter;
+        Title = FilterTitle(savedFilter);
+        _sortOption = Preferences.Get("LastSortOption", SortOptions[0]);
 
         _logger.LogInformation("MainViewModel initialized — filter: {Filter}, sort: {Sort}", savedFilter, SortOption);
     }
@@ -122,16 +122,25 @@ public partial class MainViewModel : BaseViewModel
         ApplyFilters();
     }
 
-    private bool _isInitializing;
+    private int _isInitializing;
     private Timer? _scanPollTimer;
     private readonly object _scanPollLock = new();
     private int _scanFinishedHandled;
     private const int PollIntervalMs = 500;
 
+    public void RefreshFromCache()
+    {
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            _allWorks = _cacheService.GetAllWorks();
+            ApplyFilters();
+            OnPropertyChanged(nameof(HasFolderSelected));
+        });
+    }
+
     public async Task InitializeAsync()
     {
-        if (_isInitializing) return;
-        _isInitializing = true;
+        if (Interlocked.CompareExchange(ref _isInitializing, 1, 0) != 0) return;
         try
         {
             // Stores load lazily; reading before they finish shows an empty library and makes every folder look new.
@@ -142,39 +151,31 @@ public partial class MainViewModel : BaseViewModel
             Platforms.Android.BatteryOptimizationHelper.RequestIgnoreBatteryOptimizations();
 #endif
 
-            if (_allWorks.Count == 0)
-            {
-                _allWorks = _cacheService.GetAllWorks();
-                _logger.LogInformation("Loaded {Count} works from cache", _allWorks.Count);
-            }
-            else
-            {
-                for (int i = 0; i < _allWorks.Count; i++)
-                {
-                    var updated = _cacheService.GetWork(_allWorks[i].FolderPath);
-                    if (updated != null)
-                    {
-                        _allWorks[i] = updated;
-                    }
-                }
-                _logger.LogDebug("Refreshed {Count} works from cache", _allWorks.Count);
-            }
+            // Always reconcile with the full cache so removed/reset works and old-folder works do not linger.
+            _allWorks = _cacheService.GetAllWorks();
+            _logger.LogInformation("Loaded {Count} works from cache", _allWorks.Count);
 
-            ApplyFilters();
-            OnPropertyChanged(nameof(HasFolderSelected));
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                ApplyFilters();
+                OnPropertyChanged(nameof(HasFolderSelected));
+            });
 
             var basePath = _settingsService.CurrentSettings.BaseAudioFolderPath;
             bool isCloud = StorageTypes.IsWebDav(_settingsService.CurrentSettings.StorageType);
 
             if (!string.IsNullOrEmpty(basePath) && (isCloud || Directory.Exists(basePath)))
             {
-                var cachedPaths = _allWorks.Select(w => w.FolderPath);
+                var cachedPaths = _allWorks.Select(w => w.FolderPath).ToList();
                 var newWorks = await _scanService.CheckForNewWorksAsync(basePath, cachedPaths);
                 if (newWorks.Count > 0)
                 {
                     _logger.LogInformation("Found {Count} new works during quick background check", newWorks.Count);
-                    _allWorks.AddRange(newWorks);
-                    ApplyFilters();
+                    await MainThread.InvokeOnMainThreadAsync(() =>
+                    {
+                        _allWorks.AddRange(newWorks);
+                        ApplyFilters();
+                    });
                 }
             }
 
@@ -182,7 +183,7 @@ public partial class MainViewModel : BaseViewModel
         }
         finally
         {
-            _isInitializing = false;
+            Volatile.Write(ref _isInitializing, 0);
         }
     }
 
@@ -191,7 +192,7 @@ public partial class MainViewModel : BaseViewModel
         try
         {
             if (string.IsNullOrEmpty(_settingsService.CurrentSettings.BaseAudioFolderPath)) return;
-            if (_isInitializing) return;
+            if (Volatile.Read(ref _isInitializing) != 0) return;
             await HandleScanStateOnReturnAsync();
         }
         catch (Exception ex)
@@ -213,6 +214,11 @@ public partial class MainViewModel : BaseViewModel
                 ScanProgress = state.Progress;
                 ScanProgressText = state.ProgressText;
                 StartScanPolling();
+                return;
+            }
+#else
+            if (IsScanning)
+            {
                 return;
             }
 #endif
@@ -268,21 +274,52 @@ public partial class MainViewModel : BaseViewModel
             return;
         }
 
-        _scanStateService.MarkRunning("Scan Library Found 0 Work, 0 Audio Files");
+        _scanStateService.MarkRunning("Scanning — 0 works, 0 audio files");
         IsScanning = true;
         ScanProgress = 0;
-        ScanProgressText = "Scan Library Found 0 Work, 0 Audio Files";
-        StartScanPolling();
+        ScanProgressText = "Scanning — 0 works, 0 audio files";
 
 #if ANDROID
+        StartScanPolling();
         Platforms.Android.ScanForegroundService.StartScanService();
 #else
         RunInProcessScan(basePath);
 #endif
     }
 
+    private CancellationTokenSource? _scanCts;
+
+    [RelayCommand]
+    private void CancelScan()
+    {
+        if (!IsScanning) return;
+        _logger.LogInformation("User requested library scan cancellation");
+        lock (_scanPollLock)
+        {
+            _scanCts?.Cancel();
+        }
+#if ANDROID
+        try
+        {
+            var context = Android.App.Application.Context;
+            context.StopService(new Android.Content.Intent(context, typeof(Platforms.Android.ScanForegroundService)));
+        }
+        catch (Exception ex) { _logger.LogDebug(ex, "Stopping Android ScanForegroundService failed"); }
+#endif
+        ScanProgressText = "Cancelling scan...";
+    }
+
     private void RunInProcessScan(string pathToScan)
     {
+        Interlocked.Exchange(ref _scanFinishedHandled, 0);
+        CancellationToken token;
+        lock (_scanPollLock)
+        {
+            _scanCts?.Dispose();
+            _scanCts = new CancellationTokenSource();
+            token = _scanCts.Token;
+        }
+
         _ = Task.Run(async () =>
         {
             try
@@ -296,12 +333,23 @@ public partial class MainViewModel : BaseViewModel
                     });
                 });
 
-                await _scanService.ScanLibraryAsync(pathToScan, progress);
+                await _scanService.ScanLibraryAsync(pathToScan, progress, token);
                 MainThread.BeginInvokeOnMainThread(OnScanFinishedInProcess);
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Library scan cancelled by user");
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    _scanStateService.MarkInterrupted("Scan cancelled.");
+                    StopScanPolling();
+                    IsScanning = false;
+                    ReloadFromCache();
+                });
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Library scan failed — path: {Path}", pathToScan);
+                _logger.LogError(ex, "Library scan failed — path: {Path}", LogRedactor.FileName(pathToScan));
                 MainThread.BeginInvokeOnMainThread(() =>
                 {
                     _scanStateService.MarkFailed($"Scan failed: {ex.Message}");
@@ -417,11 +465,13 @@ public partial class MainViewModel : BaseViewModel
         if (!string.IsNullOrWhiteSpace(SearchText))
         {
             var query = SearchText.Trim();
-            filtered = filtered.Where(w => 
-                w.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                w.Genre.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                w.Circle.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                w.VA.Contains(query, StringComparison.OrdinalIgnoreCase)
+            filtered = filtered.Where(w =>
+                (w.Title?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.TranslatedTitle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.ProductId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.Genre?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.Circle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.VA?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
             );
         }
 
@@ -435,12 +485,20 @@ public partial class MainViewModel : BaseViewModel
             _ => filtered.OrderBy(w => w.Title, StringComparer.OrdinalIgnoreCase),
         };
 
-        Albums = new ObservableCollection<WorkMetadata>(filtered);
+        var result = filtered.ToList();
+        Albums = new ObservableCollection<WorkMetadata>(result);
         OnPropertyChanged(nameof(Albums));
+
+        // Never leave a filtered-out work (e.g. R-18 when switching to All Age) visible in the preview pane.
+        if (SelectedWork != null && !result.Any(w => string.Equals(w.FolderPath, SelectedWork.FolderPath, StringComparison.OrdinalIgnoreCase)))
+        {
+            SelectedWork = result.FirstOrDefault();
+        }
     }
 
-    private static long GetRjNumber(string productId)
+    private static long GetRjNumber(string? productId)
     {
+        if (string.IsNullOrEmpty(productId)) return 0;
         var digits = new string(productId.Where(char.IsDigit).ToArray());
         return long.TryParse(digits, out var n) ? n : 0;
     }
@@ -496,6 +554,7 @@ public partial class MainViewModel : BaseViewModel
                     if (!Directory.Exists(pathToScan)) return;
 
                     _settingsService.UpdateSettings(s => s.BaseAudioFolderPath = pathToScan);
+                    OnPropertyChanged(nameof(HasFolderSelected));
                 }
                 catch (Exception ex)
                 {
@@ -515,13 +574,22 @@ public partial class MainViewModel : BaseViewModel
 
                 if (!repick) return;
 
-                var pick = await FolderPicker.Default.PickAsync(default);
-                if (!pick.IsSuccessful) return;
+                try
+                {
+                    var pick = await FolderPicker.Default.PickAsync(default);
+                    if (!pick.IsSuccessful) return;
 
-                pathToScan = AndroidStoragePath.ToFileSystemPath(pick.Folder.Path);
-                if (!Directory.Exists(pathToScan)) return;
+                    pathToScan = AndroidStoragePath.ToFileSystemPath(pick.Folder.Path);
+                    if (!Directory.Exists(pathToScan)) return;
 
-                _settingsService.UpdateSettings(s => s.BaseAudioFolderPath = pathToScan);
+                    _settingsService.UpdateSettings(s => s.BaseAudioFolderPath = pathToScan);
+                    OnPropertyChanged(nameof(HasFolderSelected));
+                }
+                catch (Exception ex)
+                {
+                    await _dialog.AlertAsync("Error", ex.Message, "OK");
+                    return;
+                }
             }
         }
 
@@ -532,25 +600,25 @@ public partial class MainViewModel : BaseViewModel
 
         try
         {
-            _scanStateService.MarkRunning("Scan Library Found 0 Work, 0 Audio Files");
+            _scanStateService.MarkRunning("Scanning — 0 works, 0 audio files");
 
 #if ANDROID
             IsScanning = true;
             ScanProgress = 0;
-            ScanProgressText = "Scan Library Found 0 Work, 0 Audio Files";
+            ScanProgressText = "Scanning — 0 works, 0 audio files";
             StartScanPolling();
             Platforms.Android.ScanForegroundService.StartScanService();
 #else
             IsScanning = true;
-            _logger.LogInformation("Library scan started — isCloud: {IsCloud}, path: {Path}", isCloud, pathToScan);
+            _logger.LogInformation("Library scan started — isCloud: {IsCloud}, path: {Path}", isCloud, LogRedactor.FileName(pathToScan));
             ScanProgress = 0;
-            ScanProgressText = "Scan Library Found 0 Work, 0 Audio Files";
+            ScanProgressText = "Scanning — 0 works, 0 audio files";
             RunInProcessScan(pathToScan);
 #endif
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to start library scan — path: {Path}", pathToScan);
+            _logger.LogError(ex, "Failed to start library scan — path: {Path}", LogRedactor.FileName(pathToScan));
             IsScanning = false;
             _scanStateService.MarkFailed($"Scan could not be started: {ex.Message}");
             await _dialog.AlertAsync("Scan Error",
@@ -579,6 +647,21 @@ public partial class MainViewModel : BaseViewModel
     {
         _allWorks.Clear();
         Albums.Clear();
+        SelectedWork = null;
+    }
+
+    public void Dispose()
+    {
+        lock (_scanPollLock)
+        {
+            _searchDebounceTimer?.Dispose();
+            _searchDebounceTimer = null;
+            _scanPollTimer?.Dispose();
+            _scanPollTimer = null;
+            _scanCts?.Cancel();
+            _scanCts?.Dispose();
+            _scanCts = null;
+        }
     }
 }
 

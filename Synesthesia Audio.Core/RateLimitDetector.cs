@@ -19,7 +19,7 @@ public static class RateLimitDetector
             case AggregateException aggregate:
                 return aggregate.Flatten().InnerExceptions.Any(IsRateLimit);
             default:
-                return false;
+                return exception.InnerException != null && IsRateLimit(exception.InnerException);
         }
     }
 

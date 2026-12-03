@@ -1,26 +1,13 @@
 name: Name data refresh
 
-# The bundled name table is derived from EDRDG JMnedict, which is updated continuously. EDRDG treats
-# shipping stale data as a licence violation, so this workflow regenerates the table on a schedule
-# and publishes it as the `names-data` release asset that the app downloads at launch.
-#
-# Supply chain (SEC-M-04): JMnedict is fetched over https only, the Kawazu package is verified against
-# nuget.org's own repository signature, and the IPADIC digest is published in the meta file so the app can
-# refuse a swapped dictionary. Signing the meta file itself still needs a key this repository does not
-# have; see AUDIT.md SEC-M-04.
-#
-# Hardening (SEC-m-07): actions are pinned to commit SHAs, the workflow token is read-only by default and
-# widened only for this job, checkout does not persist credentials, and the push uses an explicit token.
-# The workflow still pushes to the default branch rather than opening a pull request on purpose — the EDRDG
-# licence requires the data to be refreshed on a schedule, and a weekly PR that waits for a human turns that
-# obligation into a manual chore that silently lapses when nobody is around.
+# Refreshes the bundled EDRDG JMnedict snapshot in the repository on a schedule so every app release
+# ships current CC BY-SA 4.0 name data without requiring an in-app runtime updater or dictionary download.
 
 on:
   schedule:
     - cron: '0 4 * * 1'   # Mondays 04:00 UTC
   workflow_dispatch:
 
-# Read-only by default; the job below opts into write for the commit, push and release steps.
 permissions:
   contents: read
 
@@ -33,14 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    # The secret is not held in job-level env: `secrets` is not one of the contexts available inside an `if:`
-    # expression, so the condition has to read the `env` context instead. Only the derived boolean is job-wide;
-    # the key itself is passed to the one step that signs, so no other step - including third-party actions -
-    # can see it.
-    env:
-      HAS_SIGNING_KEY: ${{ secrets.NAMES_SIGNING_KEY != '' }}
     steps:
-      # Pinned by SHA so a compromised or retagged action cannot change what runs here.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
@@ -52,50 +32,12 @@ jobs:
       - name: Download JMnedict
         run: |
           set -euo pipefail
-          # https, never http: over plain http a network attacker could replace the dictionary and the
-          # name table would carry their readings into every user's library. --proto '=https' makes curl
-          # refuse a downgrade even after a redirect.
-          #
-          # The host is www.edrdg.org, not ftp.edrdg.org: EDRDG serves through a certificate issued for
-          # www.edrdg.org only, so requesting the same path on the ftp. host fails TLS verification
-          # (curl reports 000/60 and the job dies before downloading anything). www. serves the identical
-          # file and verifies cleanly.
-          #
-          # --retry-all-errors and a connect timeout are here because EDRDG throttles or drops connections
-          # from cloud address ranges: a bare connect timeout used to burn 130s per attempt and abort the
-          # whole refresh.
           curl -fsSL --proto '=https' --tlsv1.2 \
             --connect-timeout 30 --max-time 900 \
             --retry 5 --retry-all-errors --retry-delay 10 \
             -o "$RUNNER_TEMP/JMnedict.xml.gz" \
             https://www.edrdg.org/pub/Nihongo/JMnedict.xml.gz
           gunzip -f "$RUNNER_TEMP/JMnedict.xml.gz"
-
-      # Kawazu (MeCab) needs IPADIC on disk, which is ~50 MB and far too large for the APK or git.
-      # Fetch the package straight from nuget.org here rather than restoring the MAUI project, which
-      # would drag in the whole mobile workload on a Linux runner.
-      #
-      # This runs before the meta file is generated because the archive digest has to go into that meta.
-      - name: Package the Kawazu dictionary
-        run: |
-          set -euo pipefail
-          curl -fsSL --proto '=https' --retry 3 \
-            -o "$RUNNER_TEMP/kawazu.nupkg" \
-            https://api.nuget.org/v3-flatcontainer/kawazu/1.1.4/kawazu.1.1.4.nupkg
-
-          # nuget.org signs every package, so verifying the signature proves the nupkg came from
-          # nuget.org and has not been altered. Preferred over a pinned hash in this file: a hash would be
-          # changed in the same commit as any attack, while the signature is issued by nuget.org.
-          dotnet nuget verify "$RUNNER_TEMP/kawazu.nupkg"
-
-          mkdir -p "$RUNNER_TEMP/ipadic"
-          unzip -j -o "$RUNNER_TEMP/kawazu.nupkg" 'content/*' -d "$RUNNER_TEMP/ipadic"
-          ( cd "$RUNNER_TEMP/ipadic" && zip -9 "$RUNNER_TEMP/ipadic.zip" ./*.bin ./*.dic )
-          ls -lh "$RUNNER_TEMP/ipadic.zip"
-
-          IPA_HASH="$(sha256sum "$RUNNER_TEMP/ipadic.zip" | cut -d' ' -f1)"
-          echo "ipadic sha256: $IPA_HASH"
-          echo "IPA_HASH=$IPA_HASH" >> "$GITHUB_ENV"
 
       - name: Regenerate name table
         run: |
@@ -105,34 +47,7 @@ jobs:
             --input "$RUNNER_TEMP/JMnedict.xml" \
             --output "Synesthesia Audio/Resources/Raw/name_readings.tsv.gz" \
             --meta "Synesthesia Audio/Resources/Raw/name_readings.meta.json" \
-            --created "$CREATED" \
-            --ipadic-hash "$IPA_HASH"
-
-      # SEC-M-04 part 3. The manifest carries the data's SHA-256, which on its own only proves the data matches
-      # the manifest: whoever can replace the release assets replaces both. A detached signature over the
-      # manifest bytes breaks that chain, because the matching private key never lives in this repository.
-      #
-      # The signature is a separate .sig asset rather than a field inside the manifest, so there is no
-      # chicken-and-egg and no canonicalisation ambiguity about what exactly was signed.
-      - name: Sign the name-data manifest
-        if: env.HAS_SIGNING_KEY == 'true'
-        env:
-          NAMES_SIGNING_KEY: ${{ secrets.NAMES_SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$NAMES_SIGNING_KEY" > "$RUNNER_TEMP/signing-key.pem"
-          openssl dgst -sha256 -sign "$RUNNER_TEMP/signing-key.pem" \
-            -out "$RUNNER_TEMP/meta.sig.der" \
-            "Synesthesia Audio/Resources/Raw/name_readings.meta.json"
-          base64 -w0 "$RUNNER_TEMP/meta.sig.der" > "$RUNNER_TEMP/name_readings.meta.json.sig"
-          rm -f "$RUNNER_TEMP/signing-key.pem" "$RUNNER_TEMP/meta.sig.der"
-          echo "Manifest signed."
-
-      - name: Warn when the manifest is unsigned
-        if: env.HAS_SIGNING_KEY != 'true'
-        run: |
-          echo "::warning::NAMES_SIGNING_KEY is not set, so the manifest is published unsigned. The app keeps \
-          working but cannot prove the manifest came from this project - see AUDIT.md SEC-M-04."
+            --created "$CREATED"
 
       - name: Commit snapshot if it changed
         env:
@@ -147,29 +62,5 @@ jobs:
             echo "Name data unchanged; nothing to commit."
           else
             git commit -m "chore(names): refresh EDRDG JMnedict name data"
-            # Checkout does not persist credentials (SEC-m-07), so the push carries an explicit token in the
-            # URL rather than leaving it behind in .git/config.
             git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${GITHUB_REF_NAME}"
-          fi
-
-      # Published regardless of repository visibility: the assets become anonymously fetchable the
-      # moment the repository is made public, which is what activates the in-app refresh.
-      - name: Publish names-data release asset
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          gh release view names-data >/dev/null 2>&1 || \
-            gh release create names-data \
-              --title "Name data" \
-              --notes "Kanji to romaji name readings derived from EDRDG JMnedict (CC BY-SA 4.0). Modified: personal-name pairs only. ipadic.zip is the NAIST IPADIC dictionary used by the Kawazu fallback."
-          gh release upload names-data \
-            "Synesthesia Audio/Resources/Raw/name_readings.tsv.gz" \
-            "Synesthesia Audio/Resources/Raw/name_readings.meta.json" \
-            "$RUNNER_TEMP/ipadic.zip" \
-            --clobber
-
-          # Published only when signing ran; its absence is how the app knows signatures are not enforced yet.
-          if [ -f "$RUNNER_TEMP/name_readings.meta.json.sig" ]; then
-            gh release upload names-data "$RUNNER_TEMP/name_readings.meta.json.sig" --clobber
           fi

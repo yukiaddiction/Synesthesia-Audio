@@ -45,9 +45,12 @@
 		     itself and is attributed in a new About & Sources screen.
 		     2.3.1: patch - disable CommunityToolkit MediaElement's internal Android foreground
 		     service so it no longer steals audio focus from AudioFocusHelper and pauses in-app
-		     playback, and complete the app's own MediaSession/notification controls. -->
-		<ApplicationDisplayVersion>2.3.1</ApplicationDisplayVersion>
-		<ApplicationVersion>8</ApplicationVersion>
+		     playback, and complete the app's own MediaSession/notification controls.
+		     2.4.0: minor - audit remediation (DPAPI, security hardening, backend/UI/UX fixes),
+		     bundled-only JMnedict name romanisation (removed runtime Kawazu/IPADIC download),
+		     scan/translation cancellation, Windows SMTC, Android SD card support, and log filtering. -->
+		<ApplicationDisplayVersion>2.4.0</ApplicationDisplayVersion>
+		<ApplicationVersion>9</ApplicationVersion>
 
 		<!-- To develop, package, and publish an app to the Microsoft Store, see: https://aka.ms/MauiTemplateUnpackaged -->
 		<WindowsPackageType>None</WindowsPackageType>
@@ -108,10 +111,10 @@
 		<PackageReference Include="CommunityToolkit.Maui" Version="9.1.1" />
 		<PackageReference Include="CommunityToolkit.Maui.Markup" Version="5.1.0" />
 		<PackageReference Include="CommunityToolkit.Maui.MediaElement" Version="5.0.0" />
+		<!-- Required at runtime by CommunityToolkit.Maui.MediaElement 5.0.0's MediaManager.CreatePlatformView on Android (undeclared transitive dependency). -->
 		<PackageReference Condition="$(TargetFramework.Contains('-android'))" Include="Xamarin.AndroidX.LocalBroadcastManager" Version="1.1.0" />
 		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
 		<PackageReference Include="GTranslate" Version="2.4.0" />
-		<PackageReference Include="Kawazu" Version="1.1.4" />
 		<PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
 		<PackageReference Include="Microsoft.Extensions.Http" Version="9.0.8" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="9.0.8" />

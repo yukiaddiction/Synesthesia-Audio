@@ -195,33 +195,38 @@ public partial class AudioService : ObservableObject, IDisposable
     {
         if (_isDucked == ducked) return;
         _isDucked = ducked;
-        ApplyVolume();
+        MainThread.BeginInvokeOnMainThread(ApplyVolume);
     }
 
     /// <summary>Separate from <see cref="Pause"/> so only a focus-caused pause is resumed by focus gain.</summary>
     public void PauseForFocusLoss()
     {
-        _pausedByFocusLoss = true;
-
-        var me = _mediaElement;
-        if (me == null || !IsPlaying) return;
-        me.Pause();
-        SaveSession();
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            var me = _mediaElement;
+            if (me == null || !IsPlaying) return;
+            _pausedByFocusLoss = true;
+            me.Pause();
+            SaveSession();
+        });
     }
 
     public void ResumeAfterFocusGain()
     {
-        SetDucked(false);
-        if (!_pausedByFocusLoss) return;
-
-        _pausedByFocusLoss = false;
-        if (!_platformService.RequestAudioFocus())
+        MainThread.BeginInvokeOnMainThread(() =>
         {
-            _logger.LogWarning("Not resuming — the OS refused audio focus");
-            return;
-        }
+            SetDucked(false);
+            if (!_pausedByFocusLoss) return;
 
-        _mediaElement?.Play();
+            _pausedByFocusLoss = false;
+            if (!_platformService.RequestAudioFocus())
+            {
+                _logger.LogWarning("Not resuming — the OS refused audio focus");
+                return;
+            }
+
+            _mediaElement?.Play();
+        });
     }
 
     [RelayCommand]
@@ -248,18 +253,39 @@ public partial class AudioService : ObservableObject, IDisposable
 
         var wasPlaying = IsPlaying;
         Position = target;
-        me.SeekTo(target);
-        if (wasPlaying) me.Play();
+        _ = SeekAndResumeAsync(me, target, wasPlaying);
         _platformService.OnPlaybackStateChanged(IsPlaying, CurrentTrack?.Title, _currentAlbumFolderPath, (long)target.TotalMilliseconds);
+    }
+
+    private async Task SeekAndResumeAsync(CommunityToolkit.Maui.Views.MediaElement me, TimeSpan target, bool wasPlaying)
+    {
+        try
+        {
+            await me.SeekTo(target);
+            if (wasPlaying && ReferenceEquals(_mediaElement, me)) me.Play();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "SeekTo failed");
+        }
     }
 
     public bool IsVideoOverlayVisible => IsVideoTrack && IsVideoVisible && IsPlaying;
 
     public CommunityToolkit.Maui.Views.MediaElement? MediaElement => _mediaElement;
 
-    public string PlaybackProgressText => IsSeeking
-        ? $"{SeekPosition:mm\\:ss} / {Duration:mm\\:ss}"
-        : $"{Position:mm\\:ss} / {Duration:mm\\:ss}";
+    private static string FormatPlaybackTime(TimeSpan time, bool includeHours) =>
+        includeHours ? $"{(int)time.TotalHours}:{time.Minutes:D2}:{time.Seconds:D2}" : time.ToString(@"mm\:ss");
+
+    public string PlaybackProgressText
+    {
+        get
+        {
+            var includeHours = Duration.TotalHours >= 1 || Position.TotalHours >= 1 || SeekPosition.TotalHours >= 1;
+            var active = IsSeeking ? SeekPosition : Position;
+            return $"{FormatPlaybackTime(active, includeHours)} / {FormatPlaybackTime(Duration, includeHours)}";
+        }
+    }
 
     public string LoopModeText => CurrentLoopMode switch
     {
@@ -368,6 +394,9 @@ public partial class AudioService : ObservableObject, IDisposable
             _logger.LogWarning(ex, "Stopping the media element during detach failed");
         }
 
+        // Save the live resume position BEFORE resetting Position/MediaElement state.
+        SaveSession();
+
         SetMediaElement(null);
 
         IsPlaying = false;
@@ -394,9 +423,6 @@ public partial class AudioService : ObservableObject, IDisposable
         {
             _logger.LogWarning(ex, "Releasing platform media state during detach failed");
         }
-
-        // So reopening the window can resume where we were.
-        SaveSession();
     }
 
     public async Task TryRestoreSessionAsync()
@@ -798,7 +824,8 @@ ShowPlaybackAlertAsync(message).FireAndForget(ex => _logger.LogWarning(ex, "Back
         var me = _mediaElement;
         if (me == null) return;
         _logger.LogInformation("Playback stopped");
-_sessionService.ClearAsync().FireAndForget(ex => _logger.LogWarning(ex, "Background task failed"));
+        lock (_lastSessionLock) _lastSavedSession = null;
+        _sessionService.ClearAsync().FireAndForget(ex => _logger.LogWarning(ex, "Background task failed"));
         _pausedByFocusLoss = false;
         _isRestoringSession = false;
         _platformService.AbandonAudioFocus();
@@ -972,8 +999,9 @@ _sessionService.SaveAsync(dto).FireAndForget(ex => _logger.LogWarning(ex, "Backg
                 _logger.LogInformation("OnMediaOpened — restoring session, seeking to {Pos}s", _restorePositionSeconds);
                 if (_restorePositionSeconds > 0 && Duration.TotalSeconds > 0)
                 {
-                    // Clamped half a second before the end so the seek always lands inside the media.
-                    var seekPos = TimeSpan.FromSeconds(Math.Min(_restorePositionSeconds, Duration.TotalSeconds - 0.5));
+                    // Clamped safely to [0, max] so tracks shorter than 0.5s never produce a negative TimeSpan.
+                    var maxSeekSeconds = Math.Max(0, Duration.TotalSeconds - 0.5);
+                    var seekPos = TimeSpan.FromSeconds(Math.Clamp(_restorePositionSeconds, 0, maxSeekSeconds));
                     await me.SeekTo(seekPos);
                     Position = seekPos;
                 }

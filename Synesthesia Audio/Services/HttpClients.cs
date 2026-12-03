@@ -13,7 +13,4 @@ public static class HttpClients
     public const string Translation = "translation";
 
     public const string Cover = "cover";
-
-    /// <summary>EDRDG name data and the Kawazu dictionary: large files, so a long timeout.</summary>
-    public const string NameData = "name-data";
 }

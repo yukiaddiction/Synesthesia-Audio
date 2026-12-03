@@ -288,7 +288,7 @@ public static class DLsiteParser
             vaRaw = ExtractCastFromTitle(parsedTitle);
         }
 
-        if (ageRating == "SFW")
+        if (ageRating == AgeRatings.Sfw)
         {
             // Current template: <dt>年齢指定</dt><dd><span class="label_r18">R18</span></dd>.
             var ageText = FindDefinitionValue(html, _ageLabels);
@@ -300,8 +300,8 @@ public static class DLsiteParser
                 ageRating = ResolveAgeRating(ageText);
                 ageRatingFound = true;
             }
-            // The R18 badge's CSS class anywhere on the page.
-            else if (Regex.IsMatch(html, "label_r18", RegexOptions.IgnoreCase))
+            // Match actual rendered R18 badge elements rather than arbitrary CSS rules or scripts.
+            else if (Regex.IsMatch(html, @"<span[^>]*class=""[^""]*\blabel_r18\b[^""]*""", RegexOptions.IgnoreCase))
             {
                 ageRating = AgeRatings.Nsfw;
                 ageRatingFound = true;
@@ -859,14 +859,22 @@ public static class DLsiteParser
             }
             coverUrl = DlsiteUrl.EnsureAbsolute(coverUrl);
 
-            // The API only reports an adult flag, so a missing field is "not stated" rather than all-ages.
+            // The API reports "adult" / "general" / "r15"; empty or unrecognised values stay Unknown.
             string ageRating = AgeRatings.Unknown;
             if (element.TryGetProperty("age_category_string", out var ageProp))
             {
-                var ageStr = ageProp.GetString();
-                ageRating = string.Equals(ageStr, "adult", StringComparison.OrdinalIgnoreCase)
-                    ? AgeRatings.Nsfw
-                    : AgeRatings.Sfw;
+                var ageStr = ageProp.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(ageStr))
+                {
+                    if (string.Equals(ageStr, "adult", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ageStr, "r18", StringComparison.OrdinalIgnoreCase) ||
+                        ageStr.Contains("18", StringComparison.Ordinal))
+                        ageRating = AgeRatings.Nsfw;
+                    else if (string.Equals(ageStr, "general", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(ageStr, "all", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(ageStr, "sfw", StringComparison.OrdinalIgnoreCase))
+                        ageRating = AgeRatings.Sfw;
+                }
             }
 
             string vaRaw = "";
@@ -920,7 +928,9 @@ public static class DLsiteParser
                 IsEngPage = false,
                 TitleFound = !string.IsNullOrEmpty(title),
                 CircleFound = !string.Equals(circle, "Unknown Circle"),
-                CoverFound = !string.IsNullOrEmpty(coverUrl)
+                CoverFound = !string.IsNullOrEmpty(coverUrl),
+                VaFound = !string.IsNullOrEmpty(vaRaw),
+                GenreFound = !string.IsNullOrEmpty(genre)
             };
         }
         catch (Exception ex)

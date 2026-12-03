@@ -1,16 +1,13 @@
 using CommunityToolkit.Maui.Views;
-
 using Microsoft.Extensions.Logging;
+
 namespace Synesthesia_Audio.Services;
 
-
-// Framework-created classes cannot take an injected logger, so the file shares one resolved instance.
-internal static class FileLog12933
-{
-    internal static readonly ILogger<AndroidAudioPlatformService> Logger = Synesthesia_Audio.Services.Logging.AppLog.Get<AndroidAudioPlatformService>();
-}
 public class AndroidAudioPlatformService : IAudioPlatformService
 {
+    private readonly ILogger<AndroidAudioPlatformService> _logger;
+
+    public AndroidAudioPlatformService(ILogger<AndroidAudioPlatformService> logger) => _logger = logger;
     public void OnPlayStarted(MediaElement mediaElement)
     {
         // Audio focus is not requested here: AudioService takes it before playback starts, so nothing plays over the
@@ -57,13 +54,20 @@ public class AndroidAudioPlatformService : IAudioPlatformService
 
         // Ensure the session exists before starting the foreground service so the first track's notification binds MediaStyle immediately.
         Platforms.Android.AndroidMediaSession.EnsureSession();
-        Platforms.Android.MediaSessionHelper.UpdateMetadata(trackTitle, resolvedArtist, durationMs, artwork: null);
+        global::Android.Graphics.Bitmap? artwork = null;
+        if (!string.IsNullOrEmpty(coverPath) && File.Exists(coverPath))
+        {
+            try { artwork = global::Android.Graphics.BitmapFactory.DecodeFile(coverPath); }
+            catch (Exception ex) { _logger.LogDebug(ex, "Decoding initial MediaSession artwork failed"); }
+        }
+        Platforms.Android.MediaSessionHelper.UpdateMetadata(trackTitle, resolvedArtist, durationMs, artwork: artwork);
         Platforms.Android.MediaPlaybackForegroundService.UpdateNotification();
         Platforms.Android.MediaPlaybackForegroundService.StartPlaybackService(trackTitle, resolvedArtist, albumFolderPath);
     }
 
     public void OnPlaybackStopped()
     {
+        Platforms.Android.WakeLockHelper.Release();
         Platforms.Android.AudioFocusHelper.Instance.AbandonFocus();
         Platforms.Android.MediaPlaybackForegroundService.StopPlaybackService();
     }
@@ -73,24 +77,36 @@ public class AndroidAudioPlatformService : IAudioPlatformService
 
     public string PublishArtwork(string coverPath)
     {
-        var context = global::Android.App.Application.Context;
-        var uri = AndroidX.Core.Content.FileProvider.GetUriForFile(
-            context,
-            context.PackageName + ".fileprovider",
-            new Java.IO.File(coverPath));
+        if (string.IsNullOrWhiteSpace(coverPath) || !File.Exists(coverPath)) return string.Empty;
 
-        // Otherwise the process accumulates one grant per cover.
-        RevokeGrantedArtwork(context);
+        try
+        {
+            var context = global::Android.App.Application.Context;
+            var uri = AndroidX.Core.Content.FileProvider.GetUriForFile(
+                context,
+                context.PackageName + ".fileprovider",
+                new Java.IO.File(coverPath));
 
-        context.GrantUriPermission(
-            "com.android.systemui", uri, global::Android.Content.ActivityFlags.GrantReadUriPermission);
+            // Otherwise the process accumulates one grant per cover.
+            RevokeGrantedArtwork(context);
 
-        _grantedArtworkUri = uri.ToString();
-        return _grantedArtworkUri;
+            context.GrantUriPermission(
+                "com.android.systemui", uri, global::Android.Content.ActivityFlags.GrantReadUriPermission);
+
+            _grantedArtworkUri = uri?.ToString();
+            return _grantedArtworkUri ?? string.Empty;
+        }
+        catch (Exception ex)
+        {
+            // Cover may reside outside FileProvider's configured roots (e.g. an arbitrary local folder).
+            _logger.LogDebug(ex, "PublishArtwork skipped for cover outside FileProvider paths");
+            return string.Empty;
+        }
     }
 
     public void OnMediaDetached()
     {
+        Platforms.Android.WakeLockHelper.Release();
         try
         {
             // The process outlives the activity, so the session statics must be cleared or the next window's session is
@@ -99,8 +115,7 @@ public class AndroidAudioPlatformService : IAudioPlatformService
         }
         catch (System.Exception ex)
         {
-            FileLog12933.Logger
-                .LogWarning(ex, "Resetting the Android media session during detach failed");
+            _logger.LogWarning(ex, "Resetting the Android media session during detach failed");
         }
 
         RevokeGrantedArtwork(global::Android.App.Application.Context);
@@ -120,8 +135,7 @@ public class AndroidAudioPlatformService : IAudioPlatformService
         }
         catch (System.Exception ex)
         {
-            FileLog12933.Logger
-                .LogDebug(ex, "Revoking a previous artwork grant failed");
+            _logger.LogDebug(ex, "Revoking a previous artwork grant failed");
         }
     }
     public bool RequestAudioFocus() => Platforms.Android.AudioFocusHelper.Instance.RequestFocus();

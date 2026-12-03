@@ -138,6 +138,8 @@ public class SettingsService
     private static GeneralSettings Clone(GeneralSettings source) => new()
     {
         BaseAudioFolderPath = source.BaseAudioFolderPath,
+        LocalAudioFolderPath = source.LocalAudioFolderPath,
+        CloudAudioFolderPath = source.CloudAudioFolderPath,
         IsDarkMode = source.IsDarkMode,
         TranslateDlsiteTags = source.TranslateDlsiteTags,
         StorageType = source.StorageType,
@@ -147,6 +149,7 @@ public class SettingsService
         TranslationProvider = source.TranslationProvider,
         TranslationCustomBaseUrl = source.TranslationCustomBaseUrl,
         TranslationCustomAuthHeader = source.TranslationCustomAuthHeader,
+        TranslationCustomAuthScheme = source.TranslationCustomAuthScheme,
         TranslationApiKey = source.TranslationApiKey
     };
 
@@ -202,9 +205,16 @@ public class SettingsService
         }
     }
 
+    public Task FlushAsync() => _store.FlushAsync();
+
     public void SaveSettings(GeneralSettings settings)
     {
-        lock (_settingsLock) _currentSettings = settings;
+        var snapshot = Clone(settings);
+        lock (_settingsLock)
+        {
+            _currentSettings = snapshot;
+            _savedSinceConstruction = true;
+        }
 
         lock (_passwordLoadLock)
         {
@@ -214,16 +224,12 @@ public class SettingsService
         {
             _apiKeyLoadTask = Task.CompletedTask;
         }
-        lock (_settingsLock)
-        {
-            _savedSinceConstruction = true;
-        }
 
-        _ = PersistSecretAsync(CloudPasswordKey, settings.CloudPassword);
-        _ = PersistSecretAsync(TranslationApiKeyKey, settings.TranslationApiKey);
+        _ = PersistSecretAsync(CloudPasswordKey, snapshot.CloudPassword);
+        _ = PersistSecretAsync(TranslationApiKeyKey, snapshot.TranslationApiKey);
 
         // A copy, so a later mutation of the live object can't tear a concurrent write.
-        _store.Replace(Clone(settings));
+        _store.Replace(Clone(snapshot));
 
         _logger.LogInformation("Settings saved — storage: {Storage}, darkMode: {DarkMode}, translateTags: {TranslateTags}, translation: {Provider}",
             settings.StorageType, settings.IsDarkMode, settings.TranslateDlsiteTags, settings.TranslationProvider);

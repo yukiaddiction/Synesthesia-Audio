@@ -15,7 +15,7 @@ internal static class FileLog31288
 {
     internal static readonly ILogger<MediaPlaybackForegroundService> Logger = Synesthesia_Audio.Services.Logging.AppLog.Get<MediaPlaybackForegroundService>();
 }
-[Service(ForegroundServiceType = global::Android.Content.PM.ForegroundService.TypeMediaPlayback)]
+[Service(ForegroundServiceType = global::Android.Content.PM.ForegroundService.TypeMediaPlayback, Exported = false)]
 public class MediaPlaybackForegroundService : Service
 {
     private const string CHANNEL_ID = "synesthesia_media_channel";
@@ -157,11 +157,11 @@ public class MediaPlaybackForegroundService : Service
     {
         var intent = new Intent(this, typeof(MediaPlaybackForegroundService));
         intent.SetAction(action);
-        return PendingIntent.GetService(
-            this,
-            requestCode,
-            intent,
-            PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+        var flags = PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable;
+        // On Android 8+, PendingIntent.GetService fails when the service has been demoted to background.
+        if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+            return PendingIntent.GetForegroundService(this, requestCode, intent, flags);
+        return PendingIntent.GetService(this, requestCode, intent, flags);
     }
 
     private Notification BuildNotification(bool isPlaying)
@@ -182,8 +182,7 @@ public class MediaPlaybackForegroundService : Service
         {
             var audioService = IPlatformApplication.Current?.Services?.GetService<Synesthesia_Audio.Services.AudioService>();
             var coverPath = audioService?.CurrentTrack?.CoverImagePath;
-            if (string.IsNullOrEmpty(coverPath)) coverPath = _cachedArtworkPath;
-            var bitmap = LoadArtworkBitmap(coverPath);
+            var bitmap = !string.IsNullOrEmpty(coverPath) ? LoadArtworkBitmap(coverPath) : null;
             if (bitmap != null)
             {
                 builder.SetLargeIcon(bitmap);

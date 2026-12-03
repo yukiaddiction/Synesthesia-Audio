@@ -35,13 +35,18 @@ internal static class KeyboardShortcuts
         root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnKeyDown), handledEventsToo: false);
     }
 
-    // Buttons, sliders, switches and list items handle Space too, not just text boxes. Types are fully qualified
-    // because the bare names also resolve to MAUI's controls.
-    private static bool HandlesItsOwnKeys(object? focused) => focused is
+    private static bool IsTextInput(object? focused) => focused is
         Microsoft.UI.Xaml.Controls.TextBox or
         Microsoft.UI.Xaml.Controls.PasswordBox or
         Microsoft.UI.Xaml.Controls.RichEditBox or
         Microsoft.UI.Xaml.Controls.AutoSuggestBox or
+        Microsoft.UI.Xaml.Controls.ComboBox or
+        Microsoft.UI.Xaml.Controls.DatePicker or
+        Microsoft.UI.Xaml.Controls.TimePicker or
+        Microsoft.UI.Xaml.Controls.CalendarDatePicker;
+
+    // Controls that consume Space for activation/toggle; Left/Right/F5/Escape should still work when these have focus.
+    private static bool ConsumesSpaceKey(object? focused) => focused is
         Microsoft.UI.Xaml.Controls.Button or
         Microsoft.UI.Xaml.Controls.Primitives.RepeatButton or
         Microsoft.UI.Xaml.Controls.HyperlinkButton or
@@ -49,17 +54,7 @@ internal static class KeyboardShortcuts
         Microsoft.UI.Xaml.Controls.RadioButton or
         Microsoft.UI.Xaml.Controls.Primitives.ToggleButton or
         Microsoft.UI.Xaml.Controls.ToggleSwitch or
-        Microsoft.UI.Xaml.Controls.Slider or
-        Microsoft.UI.Xaml.Controls.ComboBox or
-        Microsoft.UI.Xaml.Controls.ListBox or
-        Microsoft.UI.Xaml.Controls.ListView or
-        Microsoft.UI.Xaml.Controls.ListViewItem or
-        Microsoft.UI.Xaml.Controls.GridView or
-        Microsoft.UI.Xaml.Controls.GridViewItem or
-        Microsoft.UI.Xaml.Controls.ScrollViewer or
-        Microsoft.UI.Xaml.Controls.DatePicker or
-        Microsoft.UI.Xaml.Controls.TimePicker or
-        Microsoft.UI.Xaml.Controls.CalendarDatePicker;
+        Microsoft.UI.Xaml.Controls.Slider;
 
     private static void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
@@ -68,17 +63,24 @@ internal static class KeyboardShortcuts
             if (sender is not UIElement root || root.XamlRoot is null)
                 return;
 
-            var focused = FocusManager.GetFocusedElement(root.XamlRoot);
+            var ctrl = IsDown(VirtualKey.Control);
+            var alt = IsDown(VirtualKey.Menu);
+            var shift = IsDown(VirtualKey.Shift);
 
             // Ctrl+F stays global so search is always reachable, even mid-typing.
-            if (e.Key == VirtualKey.F && IsDown(VirtualKey.Control))
+            if (e.Key == VirtualKey.F && ctrl && !alt && !shift)
             {
                 UiEvents.RequestFocusSearch();
                 e.Handled = true;
                 return;
             }
 
-            if (HandlesItsOwnKeys(focused))
+            // Do not hijack system/modifier shortcuts such as Alt+Space, Alt+Left, or Ctrl+Escape.
+            if (ctrl || alt || shift)
+                return;
+
+            var focused = FocusManager.GetFocusedElement(root.XamlRoot);
+            if (IsTextInput(focused))
                 return;
 
             var audio = _audio;
@@ -87,30 +89,34 @@ internal static class KeyboardShortcuts
             switch (e.Key)
             {
                 case VirtualKey.Space:
+                    if (ConsumesSpaceKey(focused)) return;
                     if (audio?.TogglePlayCommand.CanExecute(null) == true)
                         audio.TogglePlayCommand.Execute(null);
                     e.Handled = true;
                     break;
 
                 case VirtualKey.Left:
+                    if (focused is Microsoft.UI.Xaml.Controls.Slider) return;
                     audio?.SeekBy(TimeSpan.FromSeconds(-5));
                     e.Handled = true;
                     break;
 
                 case VirtualKey.Right:
+                    if (focused is Microsoft.UI.Xaml.Controls.Slider) return;
                     audio?.SeekBy(TimeSpan.FromSeconds(5));
                     e.Handled = true;
                     break;
 
                 case VirtualKey.F5:
-
                     if (main?.ScanLibraryCommand.CanExecute(null) == true)
                         main.ScanLibraryCommand.Execute(null);
                     e.Handled = true;
                     break;
 
                 case VirtualKey.Escape:
-                    // Marked handled so Escape does not also reach the page underneath.
+                    var nav = Shell.Current?.Navigation;
+                    var canPop = nav != null && (nav.ModalStack.Count > 0 || nav.NavigationStack.Count > 1);
+                    if (!canPop) return;
                     e.Handled = true;
                     _ = GoBackAsync();
                     break;
@@ -128,14 +134,16 @@ internal static class KeyboardShortcuts
         try
         {
             var navigation = Shell.Current?.Navigation;
-            if (navigation != null && navigation.NavigationStack.Count > 1)
+            if (navigation == null) return;
+            if (navigation.ModalStack.Count > 0)
             {
-                await navigation.PopAsync();
+                await navigation.PopModalAsync();
                 return;
             }
-
-            if (Shell.Current is { } shell)
-                await shell.GoToAsync("//Library");
+            if (navigation.NavigationStack.Count > 1)
+            {
+                await navigation.PopAsync();
+            }
         }
         catch (Exception ex)
         {

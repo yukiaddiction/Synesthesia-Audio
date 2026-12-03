@@ -51,6 +51,9 @@ public sealed class RemoteAccessGuardTests
     [InlineData(@"..\..\x")]
     [InlineData("%2e%2e/x")]
     [InlineData("a/%2E%2E/x")]
+    [InlineData("..%2f..")]
+    [InlineData("a%2f..%2fsecret")]
+    [InlineData("%252e%252e/x")]
     public void Traversal_attempts_are_rejected(string path)
     {
         Assert.Throws<ArgumentException>(() => RemotePath.NormalizeRelative(path));
@@ -87,5 +90,7 @@ public sealed class RemoteAccessGuardTests
         Assert.True(RemotePath.IsInsideBase("dav/RJ000001/01.mp3", "dav"));
         Assert.False(RemotePath.IsInsideBase("other/01.mp3", "dav"));
         Assert.False(RemotePath.IsInsideBase("davish/01.mp3", "dav"));
+        Assert.False(RemotePath.IsInsideBase("dav/../secret/01.mp3", "dav"));
+        Assert.False(RemotePath.IsInsideBase("dav/%2e%2e/secret/01.mp3", "dav"));
     }
 }

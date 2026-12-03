@@ -17,8 +17,11 @@ public sealed class SecureStore : ISecureStore
     private readonly Dictionary<string, string> _sessionOnly = new(StringComparer.Ordinal);
     private readonly object _sessionLock = new();
 
-    public string? LastError { get; private set; }
-    public bool IsPersistent { get; private set; } = true;
+    private string? _lastError;
+    private bool _isPersistent = true;
+
+    public string? LastError { get { lock (_sessionLock) return _lastError; } }
+    public bool IsPersistent { get { lock (_sessionLock) return _isPersistent; } }
 
     public SecureStore(ILogger<SecureStore> logger)
     {
@@ -67,7 +70,7 @@ public sealed class SecureStore : ISecureStore
             try
             {
                 var stored = await _fileStore.GetAsync(key).ConfigureAwait(false);
-                if (!string.IsNullOrEmpty(stored)) return stored;
+                if (stored != null) return stored;
             }
             catch (Exception ex)
             {
@@ -78,7 +81,7 @@ public sealed class SecureStore : ISecureStore
         try
         {
             var stored = await Microsoft.Maui.Storage.SecureStorage.Default.GetAsync(key).ConfigureAwait(false);
-            if (!string.IsNullOrEmpty(stored)) return stored;
+            if (stored != null) return stored;
         }
         catch (Exception ex)
         {
@@ -98,8 +101,12 @@ public sealed class SecureStore : ISecureStore
             try
             {
                 await _fileStore.SetAsync(key, value).ConfigureAwait(false);
-                IsPersistent = true;
-                LastError = null;
+                lock (_sessionLock)
+                {
+                    _sessionOnly.Remove(key);
+                    _isPersistent = true;
+                    _lastError = null;
+                }
                 return true;
             }
             catch (Exception ex)
@@ -115,8 +122,12 @@ public sealed class SecureStore : ISecureStore
         try
         {
             await Microsoft.Maui.Storage.SecureStorage.Default.SetAsync(key, value).ConfigureAwait(false);
-            IsPersistent = true;
-            LastError = null;
+            lock (_sessionLock)
+            {
+                _sessionOnly.Remove(key);
+                _isPersistent = true;
+                _lastError = null;
+            }
             return true;
         }
         catch (Exception ex)
@@ -162,8 +173,11 @@ public sealed class SecureStore : ISecureStore
 
     private void MarkSessionOnly(string key, Exception ex)
     {
-        IsPersistent = false;
-        LastError = $"Secure storage is unavailable on this device, so '{key}' is kept only until the app closes.";
+        lock (_sessionLock)
+        {
+            _isPersistent = false;
+            _lastError = $"Secure storage is unavailable on this device, so '{key}' is kept only until the app closes.";
+        }
         _logger.LogWarning(ex, "SecureStore: durable storage unavailable for {Key}; keeping it for this session only", key);
     }
 

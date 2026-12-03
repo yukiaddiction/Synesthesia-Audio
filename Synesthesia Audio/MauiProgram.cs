@@ -1,6 +1,5 @@
 using CommunityToolkit.Maui;
 using CommunityToolkit.Maui.Markup;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Synesthesia_Audio.Services;
 using Synesthesia_Audio.Services.Logging;
@@ -67,20 +66,13 @@ public static class MauiProgram
         {
             client.Timeout = TimeSpan.FromSeconds(60);
             client.DefaultRequestHeaders.Add("User-Agent", DLsiteService.DefaultUserAgent);
-        });
-
-        builder.Services.AddHttpClient(HttpClients.NameData, client =>
-        {
-            client.Timeout = TimeSpan.FromMinutes(5);
-            client.DefaultRequestHeaders.Add("User-Agent", DLsiteService.DefaultUserAgent);
-        });
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 
         // The HTTP factory rejects a reused handler, so the handler is transient and its captured state is the singleton.
         builder.Services.AddSingleton<RetryAfterState>();
         builder.Services.AddTransient<RetryAfterCaptureHandler>();
         builder.Services.AddSingleton<ITranslationService, TranslationService>();
         builder.Services.AddSingleton<NameRomanizationService>();
-        builder.Services.AddSingleton<KawazuKanjiRomanizer>();
         builder.Services.AddSingleton<DLsiteService>();
         builder.Services.AddSingleton<Synesthesia_Audio.Services.Cloud.ICloudProvider, Synesthesia_Audio.Services.Cloud.WebDavCloudProvider>();
         builder.Services.AddSingleton<Synesthesia_Audio.Services.Cloud.LocalHttpProxy>();
@@ -88,6 +80,8 @@ public static class MauiProgram
         builder.Services.AddSingleton<ScanFolderService>();
 #if ANDROID
         builder.Services.AddSingleton<IAudioPlatformService, AndroidAudioPlatformService>();
+#elif WINDOWS
+        builder.Services.AddSingleton<IAudioPlatformService, WindowsAudioPlatformService>();
 #else
         builder.Services.AddSingleton<IAudioPlatformService, DefaultAudioPlatformService>();
 #endif
@@ -104,7 +98,7 @@ public static class MauiProgram
         builder.Services.AddTransient<MainPage>();
         builder.Services.AddTransient<AlbumPage>();
         builder.Services.AddTransient<TagMappingViewModel>();
-builder.Services.AddTransient<TagMappingPage>();
+        builder.Services.AddTransient<TagMappingPage>();
         builder.Services.AddTransient<SettingsPage>();
         builder.Services.AddTransient<LogViewerPage>();
         // Transient so each window gets its own Shell; sharing one across windows crashed with "MauiContext is null".
@@ -133,6 +127,8 @@ builder.Services.AddTransient<TagMappingPage>();
                     logger.LogCritical(ex, "Unhandled AppDomain exception (IsTerminating: {IsTerminating})", e.IsTerminating);
                 else
                     logger.LogCritical("Unhandled AppDomain exception (non-Exception object): {ExceptionObject}", e.ExceptionObject);
+
+                FileLogWriter.FlushSync();
             }
             catch (Exception handlerEx)
             {

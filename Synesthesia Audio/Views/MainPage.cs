@@ -36,7 +36,7 @@ public class MainPage : ContentPage
             // A blank area reads as a broken screen rather than a search with no matches.
             EmptyView = new Label
             {
-                Text = "No works on this shelf match your search",
+                Text = "No works to show on this shelf",
                 FontSize = AppFontSizes.Body,
                 HorizontalTextAlignment = TextAlignment.Center,
                 VerticalOptions = LayoutOptions.Center,
@@ -155,18 +155,33 @@ public class MainPage : ContentPage
             HorizontalOptions = LayoutOptions.Fill,
             Margin = new Thickness(16, 0, 16, AppLayout.PlayerReserve),
             Padding = new Thickness(14, 10),
-            Content = new VerticalStackLayout
+            Content = new Grid
             {
-                Spacing = AppLayout.SpacingSmall,
+                ColumnDefinitions = Columns.Define(Star, Auto),
+                ColumnSpacing = AppLayout.SpacingLarge,
                 Children =
                 {
-                    new Label { FontSize = AppFontSizes.Caption, HorizontalTextAlignment = TextAlignment.Center }
-                        .Bind(Label.TextProperty, nameof(MainViewModel.ScanProgressText))
-                        .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
+                    new VerticalStackLayout
+                    {
+                        Spacing = AppLayout.SpacingSmall,
+                        VerticalOptions = LayoutOptions.Center,
+                        Children =
+                        {
+                            new Label { FontSize = AppFontSizes.Caption, HorizontalTextAlignment = TextAlignment.Start }
+                                .Bind(Label.TextProperty, nameof(MainViewModel.ScanProgressText))
+                                .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
 
-                    new ProgressBar { HeightRequest = AppLayout.ProgressBarHeight }
-                        .Bind(ProgressBar.ProgressProperty, nameof(MainViewModel.ScanProgress))
-                        .AppThemeBinding(ProgressBar.ProgressColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
+                            new ProgressBar { HeightRequest = AppLayout.ProgressBarHeight }
+                                .Bind(ProgressBar.ProgressProperty, nameof(MainViewModel.ScanProgress))
+                                .AppThemeBinding(ProgressBar.ProgressColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
+                        }
+                    }.Column(0),
+
+                    GlassTheme.PillButton("Cancel", AppFontSizes.Caption, height: 30)
+                        .Bind(Button.CommandProperty, nameof(MainViewModel.CancelScanCommand))
+                        .Invoke(b => SemanticProperties.SetDescription(b, "Cancel library scan"))
+                        .Invoke(b => b.VerticalOptions = LayoutOptions.Center)
+                        .Column(1)
                 }
             }
         }
@@ -195,7 +210,14 @@ public class MainPage : ContentPage
                     .Column(0),
 
                 emptyState.Column(0),
-                previewPane.Column(1)
+                previewPane
+                    .Bind(View.MarginProperty,
+                        path: nameof(audioService.CurrentTrack),
+                        source: audioService,
+                        convert: (Track? track) => track != null
+                            ? new Thickness(0, 0, 0, AppLayout.PlayerReserve)
+                            : new Thickness(0, 0, 0, 16))
+                    .Column(1)
             }
         };
 
@@ -209,14 +231,18 @@ public class MainPage : ContentPage
             }
         };
 
-        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, IPlatformApplication.Current!.Services!.GetRequiredService<LibraryCacheService>()) } };
-        var dockHost = new Grid { Children = { new TransportDock(audioService) }, IsVisible = false };
+        var cacheService = IPlatformApplication.Current!.Services!.GetRequiredService<LibraryCacheService>();
+        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, cacheService) } };
+        var dockHost = new Grid { Children = { new TransportDock(audioService, cacheService) }, IsVisible = false };
+
+        contentGrid.ColumnSpacing = 0;
 
         scaffold.LayoutModeChanged += (_, wide) =>
         {
             contentGrid.ColumnDefinitions[1].Width = wide
                 ? new GridLength(AppBreakpoints.PreviewPaneWidth)
                 : new GridLength(0);
+            contentGrid.ColumnSpacing = wide ? AppLayout.SpacingSection : 0;
 
             previewPane.IsVisible = wide;
             compactPlayerHost.IsVisible = !wide;
@@ -250,7 +276,7 @@ public class MainPage : ContentPage
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         // Albums is replaced wholesale on refresh, so watch the property rather than a collection instance.
-        if (e.PropertyName is nameof(MainViewModel.Albums) or nameof(MainViewModel.SelectedFilter))
+        if (e.PropertyName is nameof(MainViewModel.Albums) or nameof(MainViewModel.SelectedFilter) or nameof(MainViewModel.SortOption))
         {
             UpdateSubtitle();
             if (_scaffold?.IsWide == true)
@@ -268,7 +294,10 @@ public class MainPage : ContentPage
         };
 
         var count = _viewModel.Albums?.Count ?? 0;
-        _subtitleLabel.Text = count > 0 ? $"{filter} \u00B7 {count} works" : filter;
+        var sort = _viewModel.SortOption;
+        _subtitleLabel.Text = count > 0
+            ? $"{filter} \u00B7 {count} works \u00B7 {sort}"
+            : $"{filter} \u00B7 {sort}";
         _subtitleLabel.IsVisible = true;
     }
 

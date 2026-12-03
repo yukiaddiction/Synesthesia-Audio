@@ -14,7 +14,10 @@ namespace Synesthesia_Audio;
 public class App : Application
 {
     private readonly IServiceProvider _services;
+    private readonly SettingsService _settingsService;
     private readonly AudioService _audioService;
+    private readonly PlaybackSessionService _sessionService;
+    private readonly TagMappingService _tagMappingService;
     private readonly LibraryCacheService _cacheService;
     private readonly ScanStateService _scanStateService;
     private readonly MainViewModel _mainViewModel;
@@ -25,13 +28,18 @@ public class App : Application
         IServiceProvider services,
         SettingsService settingsService,
         AudioService audioService,
+        PlaybackSessionService sessionService,
+        TagMappingService tagMappingService,
         LibraryCacheService cacheService,
         ScanStateService scanStateService,
         MainViewModel mainViewModel,
         ILogger<App> logger)
     {
         _services = services;
+        _settingsService = settingsService;
         _audioService = audioService;
+        _sessionService = sessionService;
+        _tagMappingService = tagMappingService;
         _cacheService = cacheService;
         _scanStateService = scanStateService;
         _mainViewModel = mainViewModel;
@@ -49,7 +57,7 @@ public class App : Application
         // A view can't be re-parented into a new window, so each window gets its own element.
         var mediaElement = new MediaElement
         {
-            ShouldShowPlaybackControls = true,
+            ShouldShowPlaybackControls = false,
             WidthRequest = 0,
             HeightRequest = 0,
             Opacity = 0
@@ -95,7 +103,7 @@ public class App : Application
         // Application outlives the window, so this handler is removed in Destroying or it would leak per re-created window.
         if (Application.Current != null)
         {
-            themeChangedHandler = (_, _) => MainThread.BeginInvokeOnMainThread(() => ApplyDesktopChrome(window));
+            themeChangedHandler = (_, args) => MainThread.BeginInvokeOnMainThread(() => ApplyDesktopChrome(window, args.RequestedTheme));
             Application.Current.RequestedThemeChanged += themeChangedHandler;
         }
 #endif
@@ -110,9 +118,8 @@ public class App : Application
                 }
 
                 SaveWindowBounds(window);
-                _cacheService.FlushPendingSave();
-                _scanStateService.FlushPendingSave();
                 _audioService.DetachMediaElement();
+                FlushStoresOnShutdown();
             }
             catch (Exception ex)
             {
@@ -124,8 +131,7 @@ public class App : Application
             try
             {
                 SaveWindowBounds(window);
-                _cacheService.FlushPendingSave();
-                _scanStateService.FlushPendingSave();
+                FlushStoresOnShutdown();
             }
             catch (Exception ex)
             {
@@ -134,14 +140,17 @@ public class App : Application
         };
         window.Resumed += (s, e) =>
         {
-            try
+            MainThread.BeginInvokeOnMainThread(async () =>
             {
-                MainThread.BeginInvokeOnMainThread(async () => await _mainViewModel.HandleResumeAsync());
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Resume handling failed");
-            }
+                try
+                {
+                    await _mainViewModel.HandleResumeAsync();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Resume handling failed");
+                }
+            });
         };
         if (!_sessionRestoreStarted)
         {
@@ -180,11 +189,26 @@ public class App : Application
 #endif
     }
 
+    private void FlushStoresOnShutdown()
+    {
+        _cacheService.FlushPendingSave();
+        _scanStateService.FlushPendingSave();
+        try { _settingsService.FlushAsync().GetAwaiter().GetResult(); } catch (Exception ex) { _logger.LogDebug(ex, "Settings flush failed"); }
+        try { _sessionService.FlushAsync().GetAwaiter().GetResult(); } catch (Exception ex) { _logger.LogDebug(ex, "Session flush failed"); }
+        try { _tagMappingService.FlushAsync().GetAwaiter().GetResult(); } catch (Exception ex) { _logger.LogDebug(ex, "Tag mappings flush failed"); }
+        Services.Logging.FileLogWriter.FlushSync();
+    }
+
 #if WINDOWS
-    private static void ApplyDesktopChrome(Window window)
+    private static void ApplyDesktopChrome(Window window, AppTheme requestedTheme)
     {
         if (window.Handler?.PlatformView is Microsoft.UI.Xaml.Window native)
-            Desktop.WindowChrome.Apply(native, Application.Current?.RequestedTheme == AppTheme.Dark);
+        {
+            var isDark = requestedTheme == AppTheme.Unspecified
+                ? Application.Current?.RequestedTheme == AppTheme.Dark
+                : requestedTheme == AppTheme.Dark;
+            Desktop.WindowChrome.Apply(native, isDark);
+        }
     }
 #endif
 }

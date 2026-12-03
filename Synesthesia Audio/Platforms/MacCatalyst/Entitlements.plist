@@ -13,6 +13,9 @@
              the Mac App Sandbox refuses it without this entitlement and WebDAV playback fails on Mac. -->
         <key>com.apple.security.network.server</key>
         <true/>
+        <!-- Required for reading user-picked local audio folders inside the Mac App Sandbox. -->
+        <key>com.apple.security.files.user-selected.read-only</key>
+        <true/>
     </dict>
 </plist>
 

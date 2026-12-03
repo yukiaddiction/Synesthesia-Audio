@@ -12,6 +12,8 @@ public static class BatteryOptimizationHelper
     private sealed class Log { }
     public static void RequestIgnoreBatteryOptimizations()
     {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(23)) return;
+
         try
         {
             var context = global::Android.App.Application.Context;

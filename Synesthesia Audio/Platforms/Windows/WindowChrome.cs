@@ -33,6 +33,8 @@ internal static class WindowChrome
         titleBar.ButtonForegroundColor = foreground;
         titleBar.ButtonHoverBackgroundColor = hover;
         titleBar.ButtonHoverForegroundColor = foreground;
+        titleBar.ButtonPressedBackgroundColor = hover;
+        titleBar.ButtonPressedForegroundColor = foreground;
         titleBar.ButtonInactiveBackgroundColor = background;
         titleBar.ButtonInactiveForegroundColor = inactive;
     }

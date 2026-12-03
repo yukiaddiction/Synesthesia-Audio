@@ -5,6 +5,8 @@ namespace Synesthesia_Audio.Models;
 public class GeneralSettings
 {
     public string BaseAudioFolderPath { get; set; } = string.Empty;
+    public string LocalAudioFolderPath { get; set; } = string.Empty;
+    public string CloudAudioFolderPath { get; set; } = string.Empty;
     public bool IsDarkMode { get; set; } = true;
 
     /// <summary>

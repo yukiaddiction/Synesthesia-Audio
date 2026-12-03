@@ -281,7 +281,7 @@ public class DLsiteService
             _logger.LogWarning(ex, "DLsite HTML parsing fallback failed for {RjCode}", rjCode);
         }
         _logger.LogWarning("DLsite all attempts failed for {RjCode}", rjCode);
-        return ("", "", "", "", "", "SFW", "");
+        return ("", "", "", "", "", AgeRatings.Unknown, "");
     }
 
     private async Task FetchAndMapEnglishTagsAsync(string rjCode)
@@ -400,17 +400,20 @@ public class DLsiteService
         return string.Join(", ", mapped.Distinct());
     }
 
-    public async Task TranslateWorkAsync(WorkMetadata work)
+    public async Task TranslateWorkAsync(WorkMetadata work, CancellationToken cancellationToken = default)
     {
         if (work == null) return;
+        cancellationToken.ThrowIfCancellationRequested();
 
         if (string.IsNullOrEmpty(work.TranslatedTitle) && !string.IsNullOrEmpty(work.Title))
         {
             if (AppConstants.JapaneseTextRegex.IsMatch(work.Title))
             {
-                work.TranslatedTitle = await TranslateTrackTitleAsync(work.Title);
+                work.TranslatedTitle = await TranslateTrackTitleAsync(work.Title, cancellationToken);
             }
         }
+
+        cancellationToken.ThrowIfCancellationRequested();
 
         if (!string.IsNullOrEmpty(work.Circle))
         {
@@ -422,10 +425,10 @@ public class DLsiteService
             work.VA = await _nameRomanization.RomanizeCastAsync(work.VA);
         }
 
-        await TranslateWorkTracksAsync(work);
+        await TranslateWorkTracksAsync(work, cancellationToken);
     }
 
-    public async Task TranslateWorkTracksAsync(WorkMetadata work)
+    public async Task TranslateWorkTracksAsync(WorkMetadata work, CancellationToken cancellationToken = default)
     {
         var tracksToTranslate = new List<Track>();
         foreach (var sa in work.SubAlbums)
@@ -442,22 +445,26 @@ public class DLsiteService
         if (tracksToTranslate.Any())
         {
             var titles = tracksToTranslate.Select(t => t.Title).ToList();
-            var translations = await TranslateTrackTitlesAsync(titles);
-            for (int i = 0; i < tracksToTranslate.Count; i++)
+            var translations = await TranslateTrackTitlesAsync(titles, cancellationToken);
+            var count = Math.Min(tracksToTranslate.Count, translations.Count);
+            await MainThread.InvokeOnMainThreadAsync(() =>
             {
-                tracksToTranslate[i].TranslatedTitle = translations[i];
-            }
+                for (int i = 0; i < count; i++)
+                {
+                    tracksToTranslate[i].TranslatedTitle = translations[i] ?? string.Empty;
+                }
+            });
         }
     }
 
-    public async Task<string> TranslateTrackTitleAsync(string text)
+    public async Task<string> TranslateTrackTitleAsync(string text, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(text)) return string.Empty;
         if (!AppConstants.JapaneseTextRegex.IsMatch(text)) return string.Empty;
-        return await _translationService.TranslateJaToEnAsync(text);
+        return await _translationService.TranslateJaToEnAsync(text, cancellationToken: cancellationToken);
     }
 
-    public async Task<List<string>> TranslateTrackTitlesAsync(List<string> texts)
+    public async Task<List<string>> TranslateTrackTitlesAsync(List<string> texts, CancellationToken cancellationToken = default)
     {
         var textsToTranslate = texts
             .Where(t => !string.IsNullOrWhiteSpace(t) && AppConstants.JapaneseTextRegex.IsMatch(t))
@@ -466,11 +473,12 @@ public class DLsiteService
         if (textsToTranslate.Count == 0)
             return texts.Select(_ => string.Empty).ToList();
 
-        var translated = await _translationService.TranslateJaToEnBatchAsync(textsToTranslate);
+        var translated = await _translationService.TranslateJaToEnBatchAsync(textsToTranslate, cancellationToken: cancellationToken);
 
         var transDict = new Dictionary<string, string>();
-        for (int i = 0; i < textsToTranslate.Count; i++)
-            transDict[textsToTranslate[i]] = translated[i];
+        var count = Math.Min(textsToTranslate.Count, translated.Count);
+        for (int i = 0; i < count; i++)
+            transDict[textsToTranslate[i]] = translated[i] ?? string.Empty;
 
         return texts.Select(t => transDict.TryGetValue(t, out var tr) ? tr : string.Empty).ToList();
     }

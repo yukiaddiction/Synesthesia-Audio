@@ -255,7 +255,7 @@ public partial class ScanFolderService : IDisposable
         var settings = _settingsService.CurrentSettings;
         bool isCloud = Synesthesia_Audio.Core.StorageTypes.IsWebDav(settings.StorageType);
         basePath = NormalizeBasePath(basePath, isCloud);
-        _logger.LogInformation("Library scan started — isCloud: {IsCloud}, path: {BasePath}", isCloud, basePath);
+        _logger.LogInformation("Library scan started — isCloud: {IsCloud}, path: {BasePath}", isCloud, LogRedactor.FileName(basePath));
         _scanStateService.MarkRunning("Scanning — 0 works, 0 audio files");
 
         DLsiteService.ResetScanDiagnostics();
@@ -401,6 +401,7 @@ public partial class ScanFolderService : IDisposable
                 work.Title = cachedWork.Title;
                 work.TranslatedTitle = cachedWork.TranslatedTitle;
                 work.CoverImagePath = cachedWork.CoverImagePath;
+                work.CoverUrl = cachedWork.CoverUrl;
                 work.Circle = cachedWork.Circle;
                 work.VA = cachedWork.VA;
                 work.AgeRating = cachedWork.AgeRating;
@@ -417,6 +418,7 @@ public partial class ScanFolderService : IDisposable
             else
             {
                 _logger.LogInformation("Work has no RJ code and cannot be scraped: {Folder}", folderName);
+                await FindCoverImageFallbackAsync(work, workPath, isCloud, string.Empty);
                 readyWorks.Add((work, files));
             }
         }
@@ -425,15 +427,15 @@ public partial class ScanFolderService : IDisposable
 
         if (pendingWorks.Count > 0)
         {
-            var semaphore = new SemaphoreSlim(AppConstants.MaxParallelDlsiteRequests);
+            using var semaphore = new SemaphoreSlim(AppConstants.MaxParallelDlsiteRequests);
             int totalMeta = pendingWorks.Count;
             int completedMeta = 0;
             var tasks = pendingWorks.Select(async pw =>
             {
-                await semaphore.WaitAsync();
+                try { await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) { return; }
                 try
                 {
-                    // Checked per work so cancel stops new requests without threading a token through the scraper.
                     if (cancellationToken.IsCancellationRequested) return;
                     var (work, workPath, rjCode, _) = pw;
 
@@ -540,7 +542,7 @@ public partial class ScanFolderService : IDisposable
             // Shows in the log which folders became sections and which files were dropped as duplicate formats.
             var shown = work.SubAlbums.Sum(sa => sa.Tracks.Count);
             _logger.LogInformation("Album {Work}: {Files} file(s), {Tracks} track(s) shown in {Count} section(s): {Sections}",
-                workPath, files.Count, shown, work.SubAlbums.Count,
+                LogRedactor.FileName(workPath), files.Count, shown, work.SubAlbums.Count,
                 string.Join(" | ", work.SubAlbums.Select(sa => $"{sa.Title} ({sa.Tracks.Count})")));
 
             if (isCloud) RememberSource(work, workPath, basePath, allAudioFiles, listing.DirectoryETags);
@@ -610,10 +612,23 @@ public partial class ScanFolderService : IDisposable
                 if (remoteImage != null)
                 {
                     var localCoverPath = GetLocalCoverCachePath(workPath, rjCode);
+                    var tempPath = localCoverPath + ".part";
                     using var stream = await _cloudProvider.GetFileStreamAsync(remoteImage.Path);
-                    using var fs = new FileStream(localCoverPath, FileMode.Create, FileAccess.Write);
-                    await stream.CopyToAsync(fs);
-                    work.CoverImagePath = localCoverPath;
+                    await using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write))
+                    {
+                        await stream.CopyToAsync(fs);
+                    }
+                    var size = new FileInfo(tempPath).Length;
+                    if (size > 0 && size <= CoverUrlPolicy.MaxCoverBytes)
+                    {
+                        File.Move(tempPath, localCoverPath, overwrite: true);
+                        _thumbnailer.EnsureThumbnails(localCoverPath);
+                        work.CoverImagePath = localCoverPath;
+                    }
+                    else
+                    {
+                        File.Delete(tempPath);
+                    }
                 }
             }
             catch (Exception ex) { _logger.LogDebug(ex, "Local cover fallback failed"); }
@@ -661,7 +676,8 @@ public partial class ScanFolderService : IDisposable
                 tracks.Add(new Track { Title = trackTitle, FilePath = bestFile, TranslatedTitle = translatedTitle });
             }
 
-            foreach (var track in tracks.OrderBy(t => t.Title)) subAlbum.Tracks.Add(track);
+            tracks.Sort((a, b) => WorkGrouper.CompareNatural(a.Title, b.Title));
+            foreach (var track in tracks) subAlbum.Tracks.Add(track);
             result.Add(subAlbum);
         }
 
@@ -807,20 +823,43 @@ public partial class ScanFolderService : IDisposable
             return false;
         }
 
-        var temporaryPath = localCoverPath + ".part";
+        var temporaryPath = $"{localCoverPath}.{Guid.NewGuid():N}.part";
         try
         {
-            using var response = await _httpClient.GetAsync(coverUrl).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) return false;
+            var currentUrl = coverUrl!;
+            HttpResponseMessage? response = null;
+            for (int redirect = 0; redirect < 3; redirect++)
+            {
+                response = await _httpClient.GetAsync(currentUrl, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                if ((int)response.StatusCode is >= 300 and <= 399 && response.Headers.Location != null)
+                {
+                    var nextUri = response.Headers.Location.IsAbsoluteUri
+                        ? response.Headers.Location
+                        : new Uri(new Uri(currentUrl), response.Headers.Location);
+                    response.Dispose();
+                    response = null;
+                    currentUrl = nextUri.AbsoluteUri;
+                    if (!CoverUrlPolicy.IsAllowed(currentUrl))
+                    {
+                        _logger.LogWarning("Cover redirect rejected — disallowed host: {Url}", LogRedactor.Url(currentUrl));
+                        return false;
+                    }
+                    continue;
+                }
+                break;
+            }
+            if (response == null) return false;
+            using var finalResponse = response;
+            if (!finalResponse.IsSuccessStatusCode) return false;
 
-            if (!CoverUrlPolicy.IsAcceptableLength(response.Content.Headers.ContentLength))
+            if (!CoverUrlPolicy.IsAcceptableLength(finalResponse.Content.Headers.ContentLength))
             {
                 _logger.LogWarning("Cover rejected — declared size {Bytes} exceeds the cap",
-                    response.Content.Headers.ContentLength);
+                    finalResponse.Content.Headers.ContentLength);
                 return false;
             }
 
-            var mediaType = response.Content.Headers.ContentType?.MediaType;
+            var mediaType = finalResponse.Content.Headers.ContentType?.MediaType;
             if (!CoverUrlPolicy.IsAcceptableContentType(mediaType))
             {
                 _logger.LogWarning("Cover rejected — content type {MediaType} is not an image", mediaType ?? "(none)");
@@ -829,7 +868,7 @@ public partial class ScanFolderService : IDisposable
 
             await using (var file = new FileStream(temporaryPath, FileMode.Create, FileAccess.Write))
             {
-                await response.Content.CopyToAsync(file).ConfigureAwait(false);
+                await finalResponse.Content.CopyToAsync(file).ConfigureAwait(false);
             }
 
             // A chunked response declares no length, so enforce the cap on what actually arrived.
@@ -897,7 +936,7 @@ public partial class ScanFolderService : IDisposable
 
         public async Task<IReadOnlyList<ScanEntry>> ListAsync(string path, CancellationToken cancellationToken = default)
         {
-            var items = await _cloudProvider.ListFilesAsync(path).ConfigureAwait(false);
+            var items = await _cloudProvider.ListFilesAsync(path, cancellationToken: cancellationToken).ConfigureAwait(false);
             return items
                 .Select(item => new ScanEntry(item.Path, item.IsDirectory, item.ETag))
                 .ToList();

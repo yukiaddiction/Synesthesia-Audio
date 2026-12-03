@@ -37,13 +37,56 @@ public static class WorkGrouper
         var normalizedFileDir = fileDirectory.Replace('\\', '/').TrimEnd('/');
         var normalizedWork = workPath.Replace('\\', '/').TrimEnd('/');
 
-        if (!normalizedFileDir.StartsWith(normalizedWork, StringComparison.OrdinalIgnoreCase)) return null;
+        // Require an exact path-segment boundary so "/lib/RJ1234567" never matches "/lib/RJ123456".
+        if (normalizedFileDir.Length <= normalizedWork.Length ||
+            !normalizedFileDir.StartsWith(normalizedWork, StringComparison.OrdinalIgnoreCase) ||
+            normalizedFileDir[normalizedWork.Length] != '/')
+        {
+            return null;
+        }
 
-        var relative = normalizedFileDir.Length > normalizedWork.Length
-            ? normalizedFileDir[(normalizedWork.Length + 1)..]
-            : string.Empty;
-
+        var relative = normalizedFileDir[(normalizedWork.Length + 1)..];
         return string.IsNullOrEmpty(relative) ? null : relative;
+    }
+
+    /// <summary>Natural numeric comparison so "Track 2" sorts before "Track 10".</summary>
+    public static int CompareNatural(string? a, string? b)
+    {
+        if (ReferenceEquals(a, b)) return 0;
+        if (a is null) return -1;
+        if (b is null) return 1;
+
+        int ia = 0, ib = 0;
+        while (ia < a.Length && ib < b.Length)
+        {
+            if (char.IsDigit(a[ia]) && char.IsDigit(b[ib]))
+            {
+                int startA = ia, startB = ib;
+                while (ia < a.Length && char.IsDigit(a[ia])) ia++;
+                while (ib < b.Length && char.IsDigit(b[ib])) ib++;
+
+                var spanA = a.AsSpan(startA, ia - startA).TrimStart('0');
+                var spanB = b.AsSpan(startB, ib - startB).TrimStart('0');
+
+                if (spanA.Length != spanB.Length) return spanA.Length.CompareTo(spanB.Length);
+                var numCmp = spanA.CompareTo(spanB, StringComparison.Ordinal);
+                if (numCmp != 0) return numCmp;
+
+                // Tie-break by raw digit length ("01" vs "1") for deterministic ordering.
+                var rawLenCmp = (ia - startA).CompareTo(ib - startB);
+                if (rawLenCmp != 0) return rawLenCmp;
+            }
+            else
+            {
+                var ca = char.ToUpperInvariant(a[ia]);
+                var cb = char.ToUpperInvariant(b[ib]);
+                if (ca != cb) return ca.CompareTo(cb);
+                ia++;
+                ib++;
+            }
+        }
+
+        return (a.Length - ia).CompareTo(b.Length - ib);
     }
 
     /// <summary>Lossless before lossy, so a track present in several formats keeps its best copy.</summary>

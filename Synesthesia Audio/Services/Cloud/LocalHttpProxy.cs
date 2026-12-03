@@ -94,8 +94,8 @@ public class LocalHttpProxy : IDisposable
         _pathById[id] = path;
 
         var url = $"http://127.0.0.1:{_port}/stream/{_token.Value}/{id}";
-        // Log only the file name: the full remote path discloses the user's cloud layout.
-        AddLog($"CreateStreamUrl: {LogRedactor.FileName(path)} -> {url}");
+        // Log only the file name and redact the proxy token so the session secret never hits disk.
+        AddLog($"CreateStreamUrl: {LogRedactor.FileName(path)} -> http://127.0.0.1:{_port}/stream/[redacted]/{id}");
         return url;
     }
 
@@ -119,8 +119,7 @@ public class LocalHttpProxy : IDisposable
                 try
                 {
                     var client = await listener.AcceptTcpClientAsync();
-                    Interlocked.Increment(ref _requestCount);
-                    var reqNum = _requestCount;
+                    var reqNum = Interlocked.Increment(ref _requestCount);
                     var remoteEp = client.Client.RemoteEndPoint?.ToString() ?? "unknown";
                     AddLog($"#{reqNum} TCP accepted from {remoteEp}");
                     _ = Task.Run(async () =>
@@ -188,11 +187,14 @@ public class LocalHttpProxy : IDisposable
                 }
 
                 var requestParts = requestLine.Split(' ');
-                if (requestParts.Length < 2 || requestParts[0] != "GET")
+                var method = requestParts.Length >= 2 ? requestParts[0] : string.Empty;
+                if (method != "GET" && method != "HEAD")
                 {
-                    AddLog($"#{reqNum} Not a GET request: {requestLine}");
+                    AddLog($"#{reqNum} Unsupported method: {method}");
+                    await WriteErrorAsync(networkStream, 405, "Method Not Allowed");
                     return;
                 }
+                var isHead = method == "HEAD";
 
                 var url = requestParts[1];
                 var pathPart = url.Split('?')[0];
@@ -228,8 +230,16 @@ public class LocalHttpProxy : IDisposable
 
                 string? rangeHeader = null;
                 string? line;
+                int headerCount = 0;
                 while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync()))
                 {
+                    if (++headerCount > 64 || line.Length > 8192)
+                    {
+                        AddLog($"#{reqNum} Excessive request headers — 431");
+                        await WriteErrorAsync(networkStream, 431, "Request Header Fields Too Large");
+                        return;
+                    }
+
                     if (line.StartsWith("Range:", StringComparison.OrdinalIgnoreCase))
                     {
                         rangeHeader = line.Substring(6).Trim();
@@ -257,9 +267,9 @@ public class LocalHttpProxy : IDisposable
                     return;
                 }
 
-                await WriteStatusAndHeadersAsync(networkStream, webDavResponse, path, reqNum);
+                await WriteStatusAndHeadersAsync(networkStream, webDavResponse, path, reqNum, sendBody: !isHead && webDavResponse.IsSuccessStatusCode);
 
-                if (webDavResponse.IsSuccessStatusCode)
+                if (webDavResponse.IsSuccessStatusCode && !isHead)
                 {
                     AddLog($"#{reqNum} Streaming body to client...");
                     using var remoteStream = await webDavResponse.Content.ReadAsStreamAsync();
@@ -269,7 +279,7 @@ public class LocalHttpProxy : IDisposable
                 }
                 else
                 {
-                    AddLog($"#{reqNum} WebDAV returned error status, closing without body.");
+                    AddLog($"#{reqNum} Completed without streaming body (method={method}, status={(int)webDavResponse.StatusCode}).");
                 }
             }
             catch (Exception ex)
@@ -288,15 +298,18 @@ public class LocalHttpProxy : IDisposable
         await stream.FlushAsync();
     }
 
-    private async Task WriteStatusAndHeadersAsync(NetworkStream stream, HttpResponseMessage webDavResponse, string path, int reqNum)
+    private static string SanitizeHeaderValue(string value) =>
+        value.Replace("\r", string.Empty).Replace("\n", string.Empty);
+
+    private async Task WriteStatusAndHeadersAsync(NetworkStream stream, HttpResponseMessage webDavResponse, string path, int reqNum, bool sendBody)
     {
         var statusCode = (int)webDavResponse.StatusCode;
-        var reason = webDavResponse.ReasonPhrase ?? string.Empty;
+        var reason = SanitizeHeaderValue(webDavResponse.ReasonPhrase ?? string.Empty);
         // Use the server's own reason phrase so a non-success status is never mislabelled "OK".
         var statusText = reason.Length > 0 ? reason : "Unknown";
 
         var serverContentType = webDavResponse.Content.Headers.ContentType?.MediaType;
-        var contentType = serverContentType ?? "audio/mpeg";
+        var contentType = SanitizeHeaderValue(serverContentType ?? "audio/mpeg");
         if (string.IsNullOrEmpty(serverContentType))
         {
             if (path.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)) contentType = "audio/wav";
@@ -317,12 +330,16 @@ public class LocalHttpProxy : IDisposable
         sb.Append("Content-Type: ").Append(contentType).Append("\r\n");
         sb.Append("Connection: close\r\n");
 
-        if (webDavResponse.Content.Headers.ContentLength.HasValue)
+        if (webDavResponse.IsSuccessStatusCode && webDavResponse.Content.Headers.ContentLength.HasValue)
         {
             sb.Append("Content-Length: ").Append(webDavResponse.Content.Headers.ContentLength.Value).Append("\r\n");
         }
+        else if (!sendBody && !webDavResponse.IsSuccessStatusCode)
+        {
+            sb.Append("Content-Length: 0\r\n");
+        }
 
-        if (webDavResponse.Headers.AcceptRanges.Any())
+        if (webDavResponse.Headers.AcceptRanges.Any(r => string.Equals(r, "bytes", StringComparison.OrdinalIgnoreCase)))
         {
             sb.Append("Accept-Ranges: bytes\r\n");
         }
@@ -330,7 +347,7 @@ public class LocalHttpProxy : IDisposable
         var contentRange = webDavResponse.Content.Headers.ContentRange;
         if (contentRange != null)
         {
-            sb.Append("Content-Range: ").Append(contentRange).Append("\r\n");
+            sb.Append("Content-Range: ").Append(SanitizeHeaderValue(contentRange.ToString())).Append("\r\n");
         }
 
         sb.Append("\r\n");

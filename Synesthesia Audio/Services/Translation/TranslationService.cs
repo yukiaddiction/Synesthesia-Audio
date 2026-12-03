@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Synesthesia_Audio.Core;
 using Synesthesia_Audio.Services.Translation;
@@ -5,7 +6,8 @@ using Synesthesia_Audio.Services.Translation;
 namespace Synesthesia_Audio.Services;
 
 /// <summary>
-/// Owns provider selection and the shared rate-limit cooldown, so every provider gets the same backoff behaviour.
+/// Owns provider selection and per-provider rate-limit cooldowns so switching providers (e.g. from free GTranslate
+/// to DeepL/Custom) works immediately without inheriting another provider's cooldown.
 /// </summary>
 public sealed class TranslationService : ITranslationService
 {
@@ -13,13 +15,11 @@ public sealed class TranslationService : ITranslationService
     private readonly ILogger<TranslationService> _logger;
     private readonly RetryAfterState _retryAfterState;
     private readonly HttpClient _httpClient;
-    // One object owns both the cooldown clock and the backoff step, so they cannot drift apart.
-    private readonly RateLimiter _limiter = new(
-        TimeSpan.FromSeconds(AppConstants.TranslationRateLimitBaseCooldownSeconds),
-        TimeSpan.FromSeconds(AppConstants.TranslationRateLimitMaxCooldownSeconds));
+
+    private readonly ConcurrentDictionary<string, RateLimiter> _limiters = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _providerLock = new();
 
     private GTranslateProvider? _gTranslateProvider;
-
     private string? _lastError;
 
     public string? LastError => Volatile.Read(ref _lastError);
@@ -31,9 +31,13 @@ public sealed class TranslationService : ITranslationService
         _settingsService = settingsService;
         _logger = logger;
         _retryAfterState = retryAfterState;
-
         _httpClient = httpClientFactory.CreateClient(HttpClients.Translation);
     }
+
+    private RateLimiter GetLimiter(string providerKind) =>
+        _limiters.GetOrAdd(providerKind, _ => new RateLimiter(
+            TimeSpan.FromSeconds(AppConstants.TranslationRateLimitBaseCooldownSeconds),
+            TimeSpan.FromSeconds(AppConstants.TranslationRateLimitMaxCooldownSeconds)));
 
     public bool ContainsJapanese(string text) =>
         !string.IsNullOrEmpty(text) && AppConstants.JapaneseTextRegex.IsMatch(text);
@@ -47,23 +51,24 @@ public sealed class TranslationService : ITranslationService
     {
         get
         {
-            var remaining = _limiter.Remaining(DateTimeOffset.UtcNow);
+            var remaining = GetLimiter(ActiveProviderName).Remaining(DateTimeOffset.UtcNow);
             return remaining > TimeSpan.Zero ? remaining : null;
         }
     }
 
-    public async Task<string> TranslateJaToEnAsync(string japaneseText, TranslationConfig? config = null)
+    public async Task<string> TranslateJaToEnAsync(string japaneseText, TranslationConfig? config = null, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(japaneseText)) return string.Empty;
         if (!ContainsJapanese(japaneseText)) return string.Empty;
 
-        var translated = await TranslateJaToEnBatchAsync(new[] { japaneseText }, config).ConfigureAwait(false);
-        return translated.Count > 0 ? translated[0] : string.Empty;
+        var translated = await TranslateJaToEnBatchAsync(new[] { japaneseText }, config, cancellationToken).ConfigureAwait(false);
+        return translated.Count > 0 ? translated[0] ?? string.Empty : string.Empty;
     }
 
-    public async Task<IReadOnlyList<string>> TranslateJaToEnBatchAsync(IReadOnlyList<string> japaneseTexts, TranslationConfig? config = null)
+    public async Task<IReadOnlyList<string>> TranslateJaToEnBatchAsync(IReadOnlyList<string> japaneseTexts, TranslationConfig? config = null, CancellationToken cancellationToken = default)
     {
         var results = new string[japaneseTexts.Count];
+        Array.Fill(results, string.Empty);
 
         var indices = new List<int>();
         var texts = new List<string>();
@@ -78,24 +83,28 @@ public sealed class TranslationService : ITranslationService
 
         if (texts.Count == 0) return results;
 
-        // Spend no request while cooling down rather than provoke another 429.
-        if (_limiter.IsBlocked(DateTimeOffset.UtcNow))
+        var settings = config ?? TranslationConfig.FromSettings(_settingsService.CurrentSettings);
+        var kind = ResolveProviderKind(settings.Provider);
+        var limiter = GetLimiter(kind);
+
+        // Spend no request while this provider is cooling down rather than provoke another 429.
+        if (limiter.IsBlocked(DateTimeOffset.UtcNow))
         {
-            _logger.LogDebug("Translation skipped — cooling down for another {Seconds:0}s",
-                _limiter.Remaining(DateTimeOffset.UtcNow).TotalSeconds);
+            _logger.LogDebug("{Provider} translation skipped — cooling down for another {Seconds:0}s",
+                kind, limiter.Remaining(DateTimeOffset.UtcNow).TotalSeconds);
             return results;
         }
 
-        var provider = CreateProvider(config);
+        var provider = CreateProvider(kind, settings);
 
         IReadOnlyList<string>? translated;
         try
         {
-            translated = await provider.TranslateBatchAsync(texts, CancellationToken.None).ConfigureAwait(false);
+            translated = await provider.TranslateBatchAsync(texts, cancellationToken).ConfigureAwait(false);
         }
         catch (TranslationRateLimitedException limited)
         {
-            EnterCooldown(limited);
+            EnterCooldown(limiter, limited);
             return results;
         }
 
@@ -106,18 +115,18 @@ public sealed class TranslationService : ITranslationService
             return results;
         }
 
-        _limiter.RecordSuccess();
+        limiter.RecordSuccess();
         Volatile.Write(ref _lastError, null);
 
         for (var i = 0; i < indices.Count; i++)
-            results[indices[i]] = translated[i];
+            results[indices[i]] = translated[i] ?? string.Empty;
 
         return results;
     }
 
-    private void EnterCooldown(TranslationRateLimitedException limited)
+    private void EnterCooldown(RateLimiter limiter, TranslationRateLimitedException limited)
     {
-        var delay = _limiter.RecordRateLimit(DateTimeOffset.UtcNow, limited.RetryAfter);
+        var delay = limiter.RecordRateLimit(DateTimeOffset.UtcNow, limited.RetryAfter);
 
         // Rate limiting is not an error: the UI shows a countdown instead.
         Volatile.Write(ref _lastError, null);
@@ -125,11 +134,8 @@ public sealed class TranslationService : ITranslationService
             limited.ProviderName, delay.TotalSeconds);
     }
 
-    private ITranslationProvider CreateProvider(TranslationConfig? config = null)
+    private ITranslationProvider CreateProvider(string kind, TranslationConfig settings)
     {
-        var settings = config ?? TranslationConfig.FromSettings(_settingsService.CurrentSettings);
-        var kind = ResolveProviderKind(settings.Provider);
-
         switch (kind)
         {
             case TranslationProviders.DeepL:
@@ -153,7 +159,10 @@ public sealed class TranslationService : ITranslationService
                     settings.CustomAuthScheme);
 
             default:
-                return _gTranslateProvider ??= new GTranslateProvider(_httpClient, _retryAfterState, _logger);
+                lock (_providerLock)
+                {
+                    return _gTranslateProvider ??= new GTranslateProvider(_httpClient, _retryAfterState, _logger);
+                }
         }
     }
 

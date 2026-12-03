@@ -4,84 +4,73 @@ using Microsoft.Maui.Controls;
 
 namespace Synesthesia_Audio.Converters;
 
-public class InvertedBoolConverter : IValueConverter
+public sealed class InvertedBoolConverter : IValueConverter
 {
+    public static readonly InvertedBoolConverter Instance = new();
+
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         if (value is bool b) return !b;
-        return value ?? false;
+        return true;
     }
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return Binding.DoNothing;
-    }
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
 }
 
-public class EmptyStringToTrueConverter : IValueConverter
+public sealed class EmptyStringToTrueConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return string.IsNullOrEmpty(value as string);
-    }
+    public static readonly EmptyStringToTrueConverter Instance = new();
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return Binding.DoNothing;
-    }
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        string.IsNullOrWhiteSpace(value as string);
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
 }
 
-public class EmptyStringToFalseConverter : IValueConverter
+public sealed class EmptyStringToFalseConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return !string.IsNullOrEmpty(value as string);
-    }
+    public static readonly EmptyStringToFalseConverter Instance = new();
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return Binding.DoNothing;
-    }
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        !string.IsNullOrWhiteSpace(value as string);
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
 }
 
-public class NotNullToTrueConverter : IValueConverter
+public sealed class NotNullToTrueConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return value != null;
-    }
+    public static readonly NotNullToTrueConverter Instance = new();
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return Binding.DoNothing;
-    }
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value != null;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
 }
 
-public class NotNullToFalseConverter : IValueConverter
+public sealed class NotNullToFalseConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return value == null;
-    }
+    public static readonly NotNullToFalseConverter Instance = new();
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return Binding.DoNothing;
-    }
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value == null;
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
 }
 
-public class PlayPauseTextConverter : IValueConverter
+public sealed class PlayPauseTextConverter : IValueConverter
 {
-    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        if (value is bool isPlaying) return isPlaying ? "⏸" : "▶";
-        return "▶";
-    }
+    public static readonly PlayPauseTextConverter Instance = new();
 
-    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        return Binding.DoNothing;
-    }
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is bool isPlaying && isPlaying ? "\u23F8" : "\u25B6";
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        Binding.DoNothing;
 }
 
 /// <summary>
@@ -89,25 +78,28 @@ public class PlayPauseTextConverter : IValueConverter
 /// </summary>
 public sealed class CoverThumbnailConverter : IValueConverter
 {
+    public static readonly CoverThumbnailConverter Card = new() { Edge = Synesthesia_Audio.Core.CoverThumbnails.CardEdge };
+    public static readonly CoverThumbnailConverter Small = new() { Edge = Synesthesia_Audio.Core.CoverThumbnails.SmallEdge };
+
     public int Edge { get; init; } = Synesthesia_Audio.Core.CoverThumbnails.CardEdge;
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         if (value is not string path || string.IsNullOrWhiteSpace(path)) return value;
 
-        // Remote artwork has nothing on disk to downscale.
-        if (path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return path;
+        if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return path;
 
         var thumbnail = Synesthesia_Audio.Core.CoverThumbnails.For(path, Edge);
         return File.Exists(thumbnail) ? thumbnail : path;
     }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        throw new NotSupportedException();
+        Binding.DoNothing;
 }
+
 public sealed class BoolToArrowConverter : IValueConverter
 {
-    // Shared so bindings don't allocate a converter per row.
     public static readonly BoolToArrowConverter Instance = new();
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
@@ -118,18 +110,23 @@ public sealed class BoolToArrowConverter : IValueConverter
 }
 
 /// <summary>
-/// Compares a card's folder with the folder that is currently playing, so only the active work's jacket is marked.
+/// Compares two folder or file paths (normalizing slashes) for active-work / playing-track indicators.
 /// </summary>
 public sealed class FolderPathMatchConverter : IMultiValueConverter
 {
+    public static readonly FolderPathMatchConverter Instance = new();
+
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
-        if (values.Length < 2 || values[0] is not string playing || values[1] is not string folder)
+        if (values.Length < 2 || values[0] is not string first || values[1] is not string second)
             return false;
 
-        return !string.IsNullOrEmpty(playing)
-            && !string.IsNullOrEmpty(folder)
-            && string.Equals(playing, folder, StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(first) || string.IsNullOrEmpty(second))
+            return false;
+
+        var normFirst = first.Replace('\\', '/').TrimEnd('/');
+        var normSecond = second.Replace('\\', '/').TrimEnd('/');
+        return string.Equals(normFirst, normSecond, StringComparison.OrdinalIgnoreCase);
     }
 
     public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
@@ -139,6 +136,8 @@ public sealed class FolderPathMatchConverter : IMultiValueConverter
 /// <summary>Turns the stored "SFW"/"NSFW" codes into the words the shelf uses.</summary>
 public sealed class AgeRatingLabelConverter : IValueConverter
 {
+    public static readonly AgeRatingLabelConverter Instance = new();
+
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         if (Synesthesia_Audio.Core.AgeRatings.IsNsfw(value as string)) return "R-18";
@@ -149,4 +148,3 @@ public sealed class AgeRatingLabelConverter : IValueConverter
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
 }
-

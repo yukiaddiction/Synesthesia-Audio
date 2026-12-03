@@ -18,6 +18,7 @@ public sealed class GlassScaffold : Grid
 {
     private readonly ColumnDefinition _sidebarColumn;
     private readonly GlassSidebar _sidebar;
+    private readonly bool _showSidebar;
     private readonly Button? _menuButton;
     private readonly Grid _bodyHost;
     private readonly Grid _overlayHost;
@@ -30,8 +31,9 @@ public sealed class GlassScaffold : Grid
 
     private readonly ILogger _logger;
 
-    public GlassScaffold(string title, string? subtitle = null, bool back = false, bool menu = true, ILogger? logger = null)
+    public GlassScaffold(string title, string? subtitle = null, bool back = false, bool menu = true, ILogger? logger = null, bool showSidebar = true)
     {
+        _showSidebar = showSidebar;
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
         RowDefinitions = Rows.Define(Star);
         ColumnDefinitions = Columns.Define(Star);
@@ -44,7 +46,9 @@ public sealed class GlassScaffold : Grid
             FontAttributes = AppFonts.Bold,
             LineBreakMode = LineBreakMode.TailTruncation,
             VerticalOptions = LayoutOptions.Center
-        }.AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
+        }
+        .Invoke(l => SemanticProperties.SetHeadingLevel(l, SemanticHeadingLevel.Level1))
+        .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
 
         SubtitleLabel = new Label
         {
@@ -127,12 +131,14 @@ public sealed class GlassScaffold : Grid
         _isWide = wide;
         _modeInitialized = true;
 
-        _sidebarColumn.Width = new GridLength(wide ? AppBreakpoints.SidebarWidth : 0);
-        _sidebar.IsVisible = wide;
+        var displaySidebar = wide && _showSidebar;
+        _sidebarColumn.Width = new GridLength(displaySidebar ? AppBreakpoints.SidebarWidth : 0);
+        _sidebar.IsVisible = displaySidebar;
         if (_menuButton != null)
-            _menuButton.IsVisible = !wide;
+            _menuButton.IsVisible = !displaySidebar;
 
-        SyncFlyoutBehavior(wide, _logger);
+        if (_showSidebar)
+            SyncFlyoutBehavior(wide, _logger);
         LayoutModeChanged?.Invoke(this, wide);
     }
 

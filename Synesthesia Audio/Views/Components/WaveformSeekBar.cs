@@ -42,8 +42,19 @@ public sealed class WaveformSeekBar : Grid
                 audioService.BeginSeekCommand.Execute(null);
         };
 
+        slider.ValueChanged += (_, e) =>
+        {
+            if (audioService.IsSeeking)
+            {
+                audioService.SeekProgress = e.NewValue;
+                waveform.Progress = e.NewValue;
+            }
+        };
+
         slider.DragCompleted += (_, _) =>
         {
+            if (!audioService.IsSeeking && audioService.BeginSeekCommand.CanExecute(null))
+                audioService.BeginSeekCommand.Execute(null);
             audioService.SeekProgress = slider.Value;
             if (audioService.EndSeekCommand.CanExecute(null))
                 audioService.EndSeekCommand.Execute(null);
@@ -121,15 +132,17 @@ internal sealed class WaveformDrawable : IDrawable
         var barWidth = MathF.Max(2f, (dirtyRect.Width - (gap * (BarCount - 1))) / BarCount);
         var played = (float)Math.Clamp(_owner.Progress, 0d, 1d) * BarCount;
 
+        var isDark = Application.Current?.RequestedTheme == AppTheme.Dark;
+        var playedColor = (isDark ? AppColors.PrimaryDark : AppColors.PrimaryLight).WithAlpha(0.92f);
+        var unplayedColor = (isDark ? AppColors.StrokeDark : AppColors.StrokeLight).WithAlpha(0.38f);
+
         for (var i = 0; i < BarCount; i++)
         {
             var height = 5f + ((dirtyRect.Height * 0.62f) - 5f) * BarHeights[i];
             var x = dirtyRect.X + (i * (barWidth + gap));
             var y = dirtyRect.Y + ((dirtyRect.Height - height) / 2f);
 
-            canvas.FillColor = i < played
-                ? AppColors.PrimaryLight.WithAlpha(0.92f)
-                : AppColors.StrokeLight.WithAlpha(0.38f);
+            canvas.FillColor = i < played ? playedColor : unplayedColor;
 
             canvas.FillRoundedRectangle(x, y, barWidth, height, barWidth / 2f);
         }

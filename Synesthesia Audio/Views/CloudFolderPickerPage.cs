@@ -170,38 +170,49 @@ public class CloudFolderPickerPage : ContentPage
         _ = LoadDirectoriesAsync();
     }
 
+    private int _loadGeneration;
+
     private async Task LoadDirectoriesAsync()
     {
+        var generation = Interlocked.Increment(ref _loadGeneration);
+        var pathToLoad = _currentPath;
+
         _loader.IsRunning = true;
         _loader.IsVisible = true;
-        _directories.Clear();
-
-        _upButton.IsEnabled = !string.IsNullOrEmpty(_currentPath);
-        _pathLabel.Text = string.IsNullOrEmpty(_currentPath) ? "Root ( / )" : "/" + _currentPath;
+        _upButton.IsEnabled = !string.IsNullOrEmpty(pathToLoad);
+        _pathLabel.Text = string.IsNullOrEmpty(pathToLoad) ? "Root ( / )" : "/" + pathToLoad;
 
         try
         {
             // Uses the connection captured on open, so browsing works before the user has saved the settings.
-            var files = await _cloudProvider.ListFilesAsync(_currentPath, _connection);
+            var files = await _cloudProvider.ListFilesAsync(pathToLoad, _connection);
+            if (generation != Volatile.Read(ref _loadGeneration)) return;
+
             var dirs = files.Where(f => f.IsDirectory).OrderBy(d => d.Name).ToList();
 
+            _directories.Clear();
             foreach (var dir in dirs)
                 _directories.Add(dir);
         }
         catch (Exception ex)
         {
-            await DisplayAlert("Error", $"Failed to load folders: {ex.Message}", "OK");
+            if (generation == Volatile.Read(ref _loadGeneration) && Handler != null)
+                await DisplayAlert("Error", $"Failed to load folders: {ex.Message}", "OK");
         }
         finally
         {
-            _loader.IsRunning = false;
-            _loader.IsVisible = false;
+            if (generation == Volatile.Read(ref _loadGeneration))
+            {
+                _loader.IsRunning = false;
+                _loader.IsVisible = false;
+            }
         }
     }
 
     private async void OnDirectorySelected(object? sender, SelectionChangedEventArgs e)
     {
         if (e.CurrentSelection.FirstOrDefault() is not CloudFileInfo dir) return;
+        if (sender is CollectionView cv) cv.SelectedItem = null;
         try
         {
             _currentPath = dir.Path.Replace('\\', '/').Trim('/');

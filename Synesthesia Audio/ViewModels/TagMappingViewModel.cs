@@ -15,8 +15,9 @@ public class TagMappingViewModel
     private readonly LibraryCacheService _cacheService;
     private readonly MainViewModel _mainViewModel;
     private readonly ILogger<TagMappingViewModel> _logger;
+    private readonly SemaphoreSlim _remapGate = new(1, 1);
 
-    private Dictionary<string, string> _allMappings = new();
+    private Dictionary<string, string> _allMappings = new(StringComparer.OrdinalIgnoreCase);
     private string _searchText = string.Empty;
 
     public TagMappingViewModel(
@@ -33,10 +34,8 @@ public class TagMappingViewModel
 
     public ObservableCollection<TagMappingRow> Rows { get; } = new();
 
-    // Lets the page explain a blank list instead of showing nothing.
     public bool IsEmpty => Rows.Count == 0;
 
-    /// <summary>Re-filters on every set; debouncing is left to the page because it is a UI concern.</summary>
     public string SearchText
     {
         get => _searchText;
@@ -64,29 +63,58 @@ public class TagMappingViewModel
         Load();
     }
 
-    /// <summary>Remaps the whole library off the UI thread so saving a row doesn't freeze the page.</summary>
+    /// <summary>Updates the row in place and remaps the library off the UI thread without resetting built-in edits.</summary>
     public async Task SaveMappingAsync(string jpKey, string engValue)
     {
         _tagService.AddOrUpdateMapping(jpKey, engValue);
+        var updatedValue = _tagService.MapTag(jpKey);
+        _allMappings[jpKey.Trim()] = updatedValue;
 
+        // Update the visible row immediately so scrolling/recycling never reverts the saved value.
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            for (int i = 0; i < Rows.Count; i++)
+            {
+                if (string.Equals(Rows[i].Key, jpKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    Rows[i] = new TagMappingRow(Rows[i].Key, updatedValue);
+                    break;
+                }
+            }
+        });
+
+        await _remapGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            await Task.Run(() => _cacheService.CleanAndReMapAllWorkGenres(_tagService)).ConfigureAwait(false);
-            await _mainViewModel.InitializeAsync().ConfigureAwait(false);
+            await Task.Run(() => _cacheService.ReMapAllWorkGenres(_tagService)).ConfigureAwait(false);
+            await MainThread.InvokeOnMainThreadAsync(() => _mainViewModel.RefreshFromCache()).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Library refresh after tag update failed");
         }
+        finally
+        {
+            _remapGate.Release();
+        }
     }
 
     public async Task CleanAndResetAsync()
     {
-        await Services.TagCleanup.RunAsync(_cacheService, _tagService, async () =>
+        await _remapGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            await _mainViewModel.InitializeAsync();
-            Load();
-        }).ConfigureAwait(false);
+            await Task.Run(() => _cacheService.CleanAndReMapAllWorkGenres(_tagService)).ConfigureAwait(false);
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                _mainViewModel.RefreshFromCache();
+                Load();
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            _remapGate.Release();
+        }
     }
 
     private void ApplyFilter(bool forceReload = false)

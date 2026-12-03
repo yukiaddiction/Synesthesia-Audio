@@ -1,16 +1,18 @@
 namespace Synesthesia_Audio.Core;
 
 /// <summary>
-/// Converts the SAF tree URI the Android folder picker returns (<c>/tree/primary:Music/document/...</c>) into a
-/// real path; a stored raw URI made every later scan report the folder missing.
+/// Converts the SAF tree URI the Android folder picker returns (<c>/tree/primary:Music/document/...</c> or
+/// external SD card <c>/tree/1A2B-3C4D:Audio</c>) into a real filesystem path; a stored raw URI makes later scans
+/// report the folder missing.
 /// </summary>
 public static class AndroidStoragePath
 {
-    private const string PrimaryTreeMarker = "tree/primary:";
+    private const string TreeMarker = "tree/";
     private const string DocumentMarker = "/document/";
+    private const string PrimaryVolume = "primary";
     private const string PrimaryRoot = "/storage/emulated/0";
 
-    /// <summary>Anything other than a primary-volume tree URI passes through unchanged, so this is safe on every platform.</summary>
+    /// <summary>Anything other than a SAF tree URI passes through unchanged, so this is safe on every platform.</summary>
     public static string ToFileSystemPath(string? pickedPath)
     {
         if (string.IsNullOrWhiteSpace(pickedPath)) return string.Empty;
@@ -28,18 +30,28 @@ public static class AndroidStoragePath
             decoded = path;
         }
 
-        var markerIndex = decoded.IndexOf(PrimaryTreeMarker, StringComparison.Ordinal);
+        var markerIndex = decoded.IndexOf(TreeMarker, StringComparison.Ordinal);
         if (markerIndex < 0) return path;
 
-        var remainder = decoded[(markerIndex + PrimaryTreeMarker.Length)..];
+        var afterTree = decoded[(markerIndex + TreeMarker.Length)..];
+        var colonIndex = afterTree.IndexOf(':');
+        if (colonIndex <= 0) return path;
+
+        var volume = afterTree[..colonIndex];
+        var remainder = afterTree[(colonIndex + 1)..];
 
         // The document id repeats the tree id after "/document/"; drop it and keep the relative folder.
         var documentIndex = remainder.IndexOf(DocumentMarker, StringComparison.Ordinal);
         if (documentIndex >= 0) remainder = remainder[..documentIndex];
 
         remainder = remainder.Trim('/');
-        if (remainder.Length == 0) return PrimaryRoot;
 
-        return PrimaryRoot + "/" + remainder;
+        var volumeRoot = string.Equals(volume, PrimaryVolume, StringComparison.OrdinalIgnoreCase)
+            ? PrimaryRoot
+            : $"/storage/{volume}";
+
+        if (remainder.Length == 0) return volumeRoot;
+
+        return volumeRoot + "/" + remainder;
     }
 }

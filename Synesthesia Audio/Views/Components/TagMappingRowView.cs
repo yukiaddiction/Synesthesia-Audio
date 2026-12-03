@@ -73,7 +73,10 @@ public class TagMappingRowView : Border
         var delBtn = GlassTheme.IconButton("\u2715", AppFontSizes.ButtonMedium, AppLayout.ButtonHeightSmall);
         delBtn.Clicked += async (_, _) =>
         {
-            if (await ConfirmDeleteAsync(JpKey, _logger)) OnDelete?.Invoke(JpKey);
+            // Capture the key before awaiting the alert so row recycling cannot delete a different mapping.
+            var keyToDelete = JpKey;
+            if (!string.IsNullOrEmpty(keyToDelete) && await ConfirmDeleteAsync(keyToDelete, _logger))
+                OnDelete?.Invoke(keyToDelete);
         };
         SemanticProperties.SetDescription(delBtn, "Delete mapping");
         SemanticProperties.SetHint(delBtn, "Asks for confirmation first");

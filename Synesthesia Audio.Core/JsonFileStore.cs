@@ -124,15 +124,25 @@ public sealed class JsonFileStore<T> : IAsyncDisposable where T : class, new()
         }
 
         if (!hadPending) return;
-        await WriteCoreAsync().ConfigureAwait(false);
+        var wrote = await WriteCoreAsync().ConfigureAwait(false);
+        if (!wrote)
+        {
+            lock (_stateLock) _dirty = true;
+        }
     }
 
     public async Task SaveNowAsync()
     {
         await Loaded.ConfigureAwait(false);
         lock (_stateLock) _dirty = false;
-        await WriteCoreAsync().ConfigureAwait(false);
+        var wrote = await WriteCoreAsync().ConfigureAwait(false);
+        if (!wrote)
+        {
+            lock (_stateLock) _dirty = true;
+        }
     }
+
+    private int _resetVersion;
 
     /// <summary>
     /// For callers about to delete the file: a debounced save firing afterwards would otherwise resurrect it.
@@ -141,9 +151,11 @@ public sealed class JsonFileStore<T> : IAsyncDisposable where T : class, new()
     {
         lock (_stateLock)
         {
+            _resetVersion++;
             _value = new T();
             _pendingMutations.Clear();
             _loaded = true;
+            _loadTask = Task.FromResult(_value);
             _dirty = false;
             _saveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
         }
@@ -151,6 +163,9 @@ public sealed class JsonFileStore<T> : IAsyncDisposable where T : class, new()
 
     private async Task<T> LoadCoreAsync()
     {
+        int startVersion;
+        lock (_stateLock) startVersion = _resetVersion;
+
         T loaded = new();
 
         if (File.Exists(_path))
@@ -174,6 +189,10 @@ public sealed class JsonFileStore<T> : IAsyncDisposable where T : class, new()
         bool needsSave;
         lock (_stateLock)
         {
+            // If ResetWithoutSaving ran while this load was in flight, do not overwrite the reset state.
+            if (_resetVersion != startVersion)
+                return _value;
+
             // Replay writes made while the read was in flight, so a late load cannot clobber newer state.
             foreach (var mutate in _pendingMutations)
             {
@@ -225,7 +244,7 @@ public sealed class JsonFileStore<T> : IAsyncDisposable where T : class, new()
             TaskScheduler.Default);
     }
 
-    private async Task WriteCoreAsync()
+    private async Task<bool> WriteCoreAsync()
     {
         try
         {
@@ -233,7 +252,7 @@ public sealed class JsonFileStore<T> : IAsyncDisposable where T : class, new()
         }
         catch (ObjectDisposedException)
         {
-            return;
+            return false;
         }
 
         try
@@ -254,14 +273,16 @@ public sealed class JsonFileStore<T> : IAsyncDisposable where T : class, new()
             var temporary = _path + ".tmp";
             await File.WriteAllTextAsync(temporary, json).ConfigureAwait(false);
             File.Move(temporary, _path, overwrite: true);
+            return true;
         }
         catch (Exception ex)
         {
             SaveFailed?.Invoke(ex);
+            return false;
         }
         finally
         {
-            _writeGate.Release();
+            try { _writeGate.Release(); } catch (ObjectDisposedException) { }
         }
     }
 

@@ -92,7 +92,8 @@ public partial class TagMappingService
     public static bool IsCorruptDictionaryArtifact(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return true;
-        return text.Contains("[") || text.Contains("]") || text.Contains("allude") || text.Contains("imply") || text.Contains("implication");
+        return text.Contains('[') || text.Contains(']') ||
+               System.Text.RegularExpressions.Regex.IsMatch(text, @"\b(allude|imply|implication)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     }
 
     public static string SanitizeTranslation(string raw)
@@ -136,7 +137,7 @@ public partial class TagMappingService
     {
         if (string.IsNullOrWhiteSpace(rawGenres)) return string.Empty;
         var tags = rawGenres.Split(new[] { ',', '/' }, StringSplitOptions.RemoveEmptyEntries);
-        var mapped = tags.Select(t => MapTag(t.Trim())).Where(t => !string.IsNullOrEmpty(t) && !IsCorruptDictionaryArtifact(t)).Distinct();
+        var mapped = tags.Select(t => MapTag(t.Trim())).Where(t => !string.IsNullOrEmpty(t) && !IsCorruptDictionaryArtifact(t)).Distinct(StringComparer.OrdinalIgnoreCase);
         return string.Join(", ", mapped);
     }
 

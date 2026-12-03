@@ -53,12 +53,15 @@ public static class GlassTheme
             Text = text,
             Placeholder = placeholder,
             IsPassword = isPassword,
-            IsReadOnly = isReadOnly
+            IsReadOnly = isReadOnly,
+            IsTextPredictionEnabled = !isPassword,
+            IsSpellCheckEnabled = !isPassword
         };
 
         if (fillWidth) entry.HorizontalOptions = LayoutOptions.Fill;
 
         entry.AppThemeBinding(Entry.TextColorProperty, AppColors.TextFormInputLight, AppColors.TextFormInputDark);
+        entry.AppThemeBinding(Entry.PlaceholderColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
         entry.AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.GlassFillSoftLight, AppColors.GlassFillSoftDark);
         return entry;
     }
@@ -110,6 +113,8 @@ public static class GlassTheme
             FontSize = fontSize,
             WidthRequest = size,
             HeightRequest = size,
+            MinimumWidthRequest = size,
+            MinimumHeightRequest = size,
             Padding = 0,
             CornerRadius = (int)(size / 2)
         };
@@ -132,6 +137,8 @@ public static class GlassTheme
             Text = text,
             FontSize = fontSize,
             HeightRequest = height,
+            MinimumHeightRequest = height,
+            MinimumWidthRequest = 0,
             Padding = new Thickness(16, 0),
             CornerRadius = (int)(height / 2)
         };
@@ -142,6 +149,12 @@ public static class GlassTheme
 
 public static class GlassExtensions
 {
+    // Shared immutable brushes avoid allocating two SolidColorBrush objects per virtualized card/row.
+    private static readonly SolidColorBrush StrokeTopLightBrush = new(AppColors.GlassStrokeTopLight);
+    private static readonly SolidColorBrush StrokeTopDarkBrush = new(AppColors.GlassStrokeTopDark);
+    private static readonly SolidColorBrush StrokeEdgeLightBrush = new(AppColors.GlassStrokeEdgeLight);
+    private static readonly SolidColorBrush StrokeEdgeDarkBrush = new(AppColors.GlassStrokeEdgeDark);
+
     public static TBorder Glass<TBorder>(this TBorder border, bool strong = false, bool elevated = false)
         where TBorder : Border
     {
@@ -154,8 +167,8 @@ public static class GlassExtensions
 
         border.AppThemeBinding(
             Border.StrokeProperty,
-            new SolidColorBrush(strong ? AppColors.GlassStrokeTopLight : AppColors.GlassStrokeEdgeLight),
-            new SolidColorBrush(strong ? AppColors.GlassStrokeTopDark : AppColors.GlassStrokeEdgeDark));
+            strong ? StrokeTopLightBrush : StrokeEdgeLightBrush,
+            strong ? StrokeTopDarkBrush : StrokeEdgeDarkBrush);
 
         if (elevated)
             border.Shadow = GlassTheme.Elevation();
@@ -176,8 +189,8 @@ public static class GlassExtensions
 
         border.AppThemeBinding(
             Border.StrokeProperty,
-            new SolidColorBrush(AppColors.GlassStrokeEdgeLight),
-            new SolidColorBrush(AppColors.GlassStrokeEdgeDark));
+            StrokeEdgeLightBrush,
+            StrokeEdgeDarkBrush);
 
         if (elevated)
             border.Shadow = GlassTheme.Elevation();
@@ -197,8 +210,8 @@ public static class GlassExtensions
 
         border.AppThemeBinding(
             Border.StrokeProperty,
-            new SolidColorBrush(AppColors.GlassStrokeEdgeLight),
-            new SolidColorBrush(AppColors.GlassStrokeEdgeDark));
+            StrokeEdgeLightBrush,
+            StrokeEdgeDarkBrush);
 
         return border;
     }
@@ -218,8 +231,8 @@ public static class GlassExtensions
 
         border.AppThemeBinding(
             Border.StrokeProperty,
-            new SolidColorBrush(AppColors.GlassStrokeTopLight),
-            new SolidColorBrush(AppColors.GlassStrokeTopDark));
+            StrokeTopLightBrush,
+            StrokeTopDarkBrush);
 
         border.Shadow = GlassTheme.Elevation();
         return border;
@@ -240,8 +253,8 @@ public static class GlassExtensions
 
         border.AppThemeBinding(
             Border.StrokeProperty,
-            new SolidColorBrush(AppColors.GlassStrokeTopLight),
-            new SolidColorBrush(AppColors.GlassStrokeTopDark));
+            StrokeTopLightBrush,
+            StrokeTopDarkBrush);
 
         return border;
     }
@@ -272,6 +285,21 @@ public static class GlassExtensions
             button.AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.GlassFillSoftLight, AppColors.GlassFillSoftDark);
             button.AppThemeBinding(Button.BorderColorProperty, AppColors.GlassStrokeEdgeLight, AppColors.GlassStrokeEdgeDark);
         }
+
+        var group = new VisualStateGroup { Name = "CommonStates" };
+        var normal = new VisualState { Name = "Normal" };
+        normal.Setters.Add(new Setter { Property = VisualElement.OpacityProperty, Value = 1.0 });
+        var disabled = new VisualState { Name = "Disabled" };
+        disabled.Setters.Add(new Setter { Property = VisualElement.OpacityProperty, Value = 0.45 });
+        var focused = new VisualState { Name = "Focused" };
+        focused.Setters.Add(new Setter { Property = VisualElement.OpacityProperty, Value = 0.92 });
+        var pointerOver = new VisualState { Name = "PointerOver" };
+        pointerOver.Setters.Add(new Setter { Property = VisualElement.OpacityProperty, Value = 0.88 });
+        group.States.Add(normal);
+        group.States.Add(disabled);
+        group.States.Add(focused);
+        group.States.Add(pointerOver);
+        VisualStateManager.SetVisualStateGroups(button, new VisualStateGroupList { group });
 
         return button;
     }

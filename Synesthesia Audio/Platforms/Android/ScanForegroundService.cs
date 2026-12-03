@@ -65,6 +65,12 @@ public class ScanForegroundService : Service
         {
             FileLog87377.Logger.LogError(ex, "ScanForegroundService: OnStartCommand failed");
             _isRunning = false;
+            try
+            {
+                // Started via StartForegroundService, so Android demands StartForeground before StopSelf.
+                StartForeground(NOTIFICATION_ID, BuildNotification("Scan failed", "Could not start scan", 0));
+            }
+            catch { }
             StopSelf();
         }
 
@@ -87,7 +93,7 @@ public class ScanForegroundService : Service
             }
 
             var basePath = settings.CurrentSettings.BaseAudioFolderPath;
-            bool isCloud = settings.CurrentSettings.StorageType == "WebDAV";
+            bool isCloud = Synesthesia_Audio.Core.StorageTypes.IsWebDav(settings.CurrentSettings.StorageType);
             if (!isCloud && string.IsNullOrEmpty(basePath))
             {
                 stateService.MarkFailed("No library folder is configured. Pick a folder in Settings first.");
@@ -167,6 +173,16 @@ public class ScanForegroundService : Service
     /// rather than leaving the UI showing a scan that is no longer running.
     /// </summary>
     public override void OnTimeout(int startId)
+    {
+        HandleTimeout(startId);
+    }
+
+    public override void OnTimeout(int startId, [GeneratedEnum] ForegroundService fgsType)
+    {
+        HandleTimeout(startId);
+    }
+
+    private void HandleTimeout(int startId)
     {
         try
         {
