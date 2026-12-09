@@ -105,6 +105,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<ExtrasService>();
         builder.Services.AddSingleton<DiscreetModeService>();
         builder.Services.AddSingleton<AudioService>();
+        builder.Services.AddSingleton<SubtitleService>();
         builder.Services.AddSingleton<PlaybackSessionService>();
         builder.Services.AddSingleton<CoverImageCache>();
         builder.Services.AddSingleton<CoverThumbnailer>();
@@ -112,6 +113,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<MainViewModel>();
         builder.Services.AddTransient<AlbumViewModel>();
         builder.Services.AddTransient<ExtrasViewerViewModel>();
+        builder.Services.AddTransient<SubtitleViewerViewModel>();
         builder.Services.AddTransient<PlaylistsViewModel>();
         builder.Services.AddSingleton<SettingsViewModel>();
         builder.Services.AddTransient<LogViewerViewModel>();
@@ -119,6 +121,7 @@ public static class MauiProgram
         builder.Services.AddTransient<MainPage>();
         builder.Services.AddTransient<AlbumPage>();
         builder.Services.AddTransient<ExtrasViewerPage>();
+        builder.Services.AddTransient<SubtitleViewerPage>();
         builder.Services.AddTransient<PlaylistsPage>();
         builder.Services.AddTransient<TagMappingViewModel>();
         builder.Services.AddTransient<TagMappingPage>();

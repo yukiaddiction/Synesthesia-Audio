@@ -57,6 +57,7 @@ public class AppShell : Shell
 
         Routing.RegisterRoute(nameof(AlbumPage), typeof(AlbumPage));
         Routing.RegisterRoute(nameof(ExtrasViewerPage), typeof(ExtrasViewerPage));
+        Routing.RegisterRoute(nameof(SubtitleViewerPage), typeof(SubtitleViewerPage));
         Routing.RegisterRoute(nameof(LogViewerPage), typeof(LogViewerPage));
 
         FlyoutContent = CreateFlyoutContent();

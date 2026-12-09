@@ -75,12 +75,28 @@ public class FloatingPlayerBar : Border
             }
         };
 
+        var subtitles = IPlatformApplication.Current?.Services?.GetService<SubtitleService>();
+
+        var ccButton = GlassTheme.IconButton("CC", AppFontSizes.ButtonSmall, 32)
+            .Invoke(b =>
+            {
+                b.WidthRequest = 34;
+                b.AutomationId = "FloatingSubtitlesButton";
+                SemanticProperties.SetDescription(b, "Open synced subtitles and script");
+                b.Clicked += async (_, _) =>
+                {
+                    if (Shell.Current is not { } shell || shell.CurrentPage is SubtitleViewerPage) return;
+                    await NavigationGuard.RunAsync(() => shell.GoToAsync(nameof(SubtitleViewerPage)));
+                };
+            });
+
         var options = new HorizontalStackLayout
         {
             Spacing = AppLayout.SpacingSmall,
             VerticalOptions = LayoutOptions.Center,
             Children =
             {
+                ccButton,
                 GlassTheme.IconButton("\uD83C\uDFAC", AppFontSizes.ButtonMedium, 32)
                     .Bind(Button.CommandProperty, nameof(AudioService.ToggleVideoVisibilityCommand))
                     .Bind(VisualElement.IsVisibleProperty, nameof(AudioService.IsVideoTrack))
@@ -107,7 +123,7 @@ public class FloatingPlayerBar : Border
             }
         };
 
-        Content = new Grid
+        var mainContent = new Grid
         {
             RowDefinitions = Rows.Define(Star, Auto),
             Children =
@@ -126,8 +142,36 @@ public class FloatingPlayerBar : Border
 
                 new WaveformSeekBar(audioService, "SeekSlider")
                     .Invoke(s => s.Margin = new Thickness(-4, 2, -4, 0))
-                    .Row(1)            }
+                    .Row(1)
+            }
         };
+
+        if (subtitles != null)
+        {
+            var liveCaption = new Label
+            {
+                FontSize = AppFontSizes.Caption,
+                FontAttributes = AppFonts.Bold,
+                HorizontalTextAlignment = TextAlignment.Center,
+                LineBreakMode = LineBreakMode.TailTruncation,
+                MaxLines = 1,
+                Margin = new Thickness(4, 0, 4, 4),
+                IsVisible = false
+            }
+            .Bind(Label.TextProperty, nameof(SubtitleService.CurrentPrimaryCaption), source: subtitles)
+            .Bind(VisualElement.IsVisibleProperty, nameof(SubtitleService.HasLiveCaption), source: subtitles)
+            .AppThemeBinding(Label.TextColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
+
+            Content = new Grid
+            {
+                RowDefinitions = Rows.Define(Auto, Star),
+                Children = { liveCaption.Row(0), mainContent.Row(1) }
+            };
+        }
+        else
+        {
+            Content = mainContent;
+        }
 
         this.GlassPlayer();
         this.Bind(VisualElement.IsVisibleProperty, nameof(AudioService.CurrentTrack), converter: new NotNullToTrueConverter());

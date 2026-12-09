@@ -172,6 +172,23 @@ public sealed class TransportDock : Border
         SemanticProperties.SetDescription(volumeSlider, "Volume");
         SemanticProperties.SetHint(volumeSlider, "Adjusts playback volume");
 
+        var subtitles = IPlatformApplication.Current?.Services?.GetService<SubtitleService>();
+
+        var ccButton = GlassTheme.IconButton("CC", AppFontSizes.ButtonSmall, 32)
+            .Invoke(b =>
+            {
+                b.AutomationId = "DockSubtitlesButton";
+                b.WidthRequest = 36;
+                SemanticProperties.SetDescription(b, "Open synced subtitles and script");
+                ToolTipProperties.SetText(b, "Subtitles & Script");
+                b.Clicked += async (_, _) =>
+                {
+                    if (Shell.Current is not { } shell) return;
+                    if (shell.CurrentPage is SubtitleViewerPage) return;
+                    await NavigationGuard.RunAsync(() => shell.GoToAsync(nameof(SubtitleViewerPage)));
+                };
+            });
+
         var videoToggle = GlassTheme.IconButton("\uD83C\uDFAC", AppFontSizes.ButtonMedium, 32)
             .Bind(Button.CommandProperty, nameof(AudioService.ToggleVideoVisibilityCommand))
             .Bind(VisualElement.IsVisibleProperty, nameof(AudioService.IsVideoTrack))
@@ -202,10 +219,10 @@ public sealed class TransportDock : Border
         {
             Spacing = AppLayout.SpacingSmall,
             VerticalOptions = LayoutOptions.Center,
-            Children = { videoToggle, fullScreen, mute, volumeSlider, loop, stop }
+            Children = { ccButton, videoToggle, fullScreen, mute, volumeSlider, loop, stop }
         };
 
-        Content = new Grid
+        var mainRow = new Grid
         {
             // Proportional columns so the center transport/waveform never clip at the 1000px wide breakpoint.
             ColumnDefinitions = Columns.Define(new GridLength(0.9, GridUnitType.Star), new GridLength(1.1, GridUnitType.Star), Auto),
@@ -227,6 +244,46 @@ public sealed class TransportDock : Border
                 volume.Column(2)
             }
         };
+
+        if (subtitles != null)
+        {
+            var liveCaption = new VerticalStackLayout
+            {
+                Spacing = 1,
+                Margin = new Thickness(4, 0, 4, 6),
+                IsVisible = false,
+                Children =
+                {
+                    new Label { FontSize = AppFontSizes.Caption, FontAttributes = AppFonts.Bold, HorizontalTextAlignment = TextAlignment.Center, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
+                        .Bind(Label.TextProperty, nameof(SubtitleService.CurrentPrimaryCaption), source: subtitles)
+                        .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark),
+                    new Label { FontSize = AppFontSizes.Overline, HorizontalTextAlignment = TextAlignment.Center, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
+                        .Bind(Label.TextProperty, nameof(SubtitleService.CurrentSecondaryCaption), source: subtitles)
+                        .Bind(VisualElement.IsVisibleProperty, nameof(SubtitleService.HasSecondaryCaption), source: subtitles)
+                        .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark)
+                }
+            }
+            .Bind(VisualElement.IsVisibleProperty, nameof(SubtitleService.HasLiveCaption), source: subtitles);
+
+            liveCaption.GestureRecognizers.Add(new TapGestureRecognizer
+            {
+                Command = new Command(async () =>
+                {
+                    if (Shell.Current is not { } shell || shell.CurrentPage is SubtitleViewerPage) return;
+                    await NavigationGuard.RunAsync(() => shell.GoToAsync(nameof(SubtitleViewerPage)));
+                })
+            });
+
+            Content = new Grid
+            {
+                RowDefinitions = Rows.Define(Auto, Auto),
+                Children = { liveCaption.Row(0), mainRow.Row(1) }
+            };
+        }
+        else
+        {
+            Content = mainRow;
+        }
 
         this.GlassPlayer();
         this.Bind(VisualElement.IsVisibleProperty, nameof(AudioService.CurrentTrack), converter: new NotNullToTrueConverter());
