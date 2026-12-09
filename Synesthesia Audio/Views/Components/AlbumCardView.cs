@@ -18,13 +18,18 @@ namespace Synesthesia_Audio.Views.Components;
 /// </summary>
 public class AlbumCardView : Border
 {
+    private static readonly SolidColorBrush PrimaryLightBrush = new(AppColors.PrimaryLight);
+    private static readonly SolidColorBrush PrimaryDarkBrush = new(AppColors.PrimaryDark);
+#if WINDOWS || MACCATALYST
     private readonly Shadow _hoverShadow = GlassTheme.Elevation(6, 18, 0.28f);
+#endif
 
     public AlbumCardView(MainViewModel viewModel, Func<bool> isWide, AudioService audioService)
     {
         StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassCardRadius };
         Padding = 0;
         Margin = AppLayout.WorkCardMargin;
+        HeightRequest = AppLayout.GlassCardCoverHeight + AppLayout.GlassCardLabelHeight;
 
         var cover = CoverImageView.Card(nameof(WorkMetadata.CoverImagePath));
         cover.Children.Add(CoverImageView.CreatePrivacyShield(nameof(WorkMetadata.IsNsfw)));
@@ -148,7 +153,7 @@ public class AlbumCardView : Border
 
         var labelPlate = new Border
         {
-            MinimumHeightRequest = AppLayout.GlassCardLabelHeight,
+            HeightRequest = AppLayout.GlassCardLabelHeight,
             Padding = new Thickness(12, 10),
             Content = new VerticalStackLayout
             {
@@ -176,7 +181,7 @@ public class AlbumCardView : Border
             BackgroundColor = Colors.Transparent,
             IsVisible = false,
             InputTransparent = true
-        }.AppThemeBinding(Border.StrokeProperty, new SolidColorBrush(AppColors.PrimaryLight), new SolidColorBrush(AppColors.PrimaryDark));
+        }.AppThemeBinding(Border.StrokeProperty, PrimaryLightBrush, PrimaryDarkBrush);
         selectedRing.SetBinding(VisualElement.IsVisibleProperty, new MultiBinding
         {
             Bindings =
@@ -189,7 +194,7 @@ public class AlbumCardView : Border
 
         var body = new Grid
         {
-            RowDefinitions = Rows.Define(AppLayout.GlassCardCoverHeight, Auto),
+            RowDefinitions = Rows.Define(AppLayout.GlassCardCoverHeight, AppLayout.GlassCardLabelHeight),
             Children =
             {
                 cover.Row(0),
@@ -233,12 +238,14 @@ public class AlbumCardView : Border
         GestureRecognizers.Add(singleTap);
         GestureRecognizers.Add(doubleTap);
 
+#if WINDOWS || MACCATALYST
         var pointer = new PointerGestureRecognizer();
         pointer.PointerEntered += (_, _) => ApplyHover(true);
         pointer.PointerExited += (_, _) => ApplyHover(false);
         GestureRecognizers.Add(pointer);
 
         FlyoutBase.SetContextFlyout(this, BuildContextMenu(viewModel));
+#endif
     }
 
     /// <summary>"CV · name" / "CIRCLE · name", with the role in a smaller tracked label and the value truncating.</summary>
@@ -274,7 +281,7 @@ public class AlbumCardView : Border
         };
     }
 
-    /// <summary>Both the "NOW" pill and the left accent use this, so the two can never disagree.</summary>
+#if WINDOWS || MACCATALYST
     protected override void OnBindingContextChanged()
     {
         base.OnBindingContextChanged();
@@ -282,7 +289,9 @@ public class AlbumCardView : Border
         ClearValue(VisualElement.ShadowProperty);
         Scale = 1.0;
     }
+#endif
 
+    /// <summary>Both the "NOW" pill and the left accent use this, so the two can never disagree.</summary>
     private static MultiBinding NowPlayingBinding(AudioService audioService) => new()
     {
         Bindings =
@@ -293,6 +302,7 @@ public class AlbumCardView : Border
         Converter = FolderPathMatchConverter.Instance
     };
 
+#if WINDOWS || MACCATALYST
     private void ApplyHover(bool isHovered)
     {
         // ClearValue because VisualElement.Shadow is not nullable.
@@ -334,4 +344,5 @@ public class AlbumCardView : Border
         menu.Add(copyPath);
         return menu;
     }
+#endif
 }

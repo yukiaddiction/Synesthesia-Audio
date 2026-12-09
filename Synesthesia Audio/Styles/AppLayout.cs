@@ -66,8 +66,8 @@ public static class AppLayout
     public const double GlassCardGap = 12;
     public const double GlassHeroHeight = 272;
     public const double GlassCardCoverHeight = 168;
-    // Tall enough for a two-line title plus the CV and CIRCLE rows at every font scale the app supports.
-    public const double GlassCardLabelHeight = 100;
+    // Tall enough for a two-line title plus divider, CV and CIRCLE rows without overflowing or varying cell height.
+    public const double GlassCardLabelHeight = 120;
     public const double GlassTintBorderSize = 3;
 
     // Content keeps clear of the floating player, which is one cast line taller than the old bar.

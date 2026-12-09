@@ -35,7 +35,6 @@ public class MainPage : ContentPage
 
         _collectionView = new CollectionView
         {
-            Header = continueStrip,
             // A blank area reads as a broken screen rather than a search with no matches.
             EmptyView = new Label
             {
@@ -47,6 +46,8 @@ public class MainPage : ContentPage
             }
                 .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
 
+            // Every AlbumCardView has a fixed uniform height, so MeasureFirstItem prevents stale recycled heights on Android.
+            ItemSizingStrategy = ItemSizingStrategy.MeasureFirstItem,
             ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical),
             ItemTemplate = new DataTemplate(() => new AlbumCardView(viewModel, () => _scaffold?.IsWide ?? false, audioService))
         };
@@ -259,12 +260,13 @@ public class MainPage : ContentPage
 
         var body = new Grid
         {
-            RowDefinitions = Rows.Define(Auto, Auto, Star),
+            RowDefinitions = Rows.Define(Auto, Auto, Auto, Star),
             Children =
             {
                 searchPill.Row(0),
                 filterBar.Row(1),
-                contentGrid.Row(2)
+                continueStrip.Row(2),
+                contentGrid.Row(3)
             }
         };
 
@@ -301,83 +303,92 @@ public class MainPage : ContentPage
 
     private static View BuildContinueListeningStrip(MainViewModel viewModel)
     {
-        var list = new CollectionView
+        // Horizontal ScrollView + BindableLayout (capped at 10 items) avoids nested CollectionView overhead
+        // and Android GridLayoutManager header span desyncs.
+        var itemsStack = new HorizontalStackLayout
         {
-            ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 12 },
-            HeightRequest = 104,
-            SelectionMode = SelectionMode.None,
-            ItemTemplate = new DataTemplate(() =>
+            Spacing = 12,
+            Padding = new Thickness(0, 0, 4, 0)
+        };
+        BindableLayout.SetItemTemplate(itemsStack, new DataTemplate(() =>
+        {
+            var cover = new Border
             {
-                var cover = new Border
+                StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+                StrokeThickness = 0,
+                WidthRequest = 68,
+                HeightRequest = 68,
+                Padding = 0,
+                BackgroundColor = AppColors.CoverPlaceholder,
+                Content = new Grid
                 {
-                    StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
-                    StrokeThickness = 0,
-                    WidthRequest = 68,
-                    HeightRequest = 68,
-                    Padding = 0,
-                    BackgroundColor = AppColors.CoverPlaceholder,
-                    Content = new Grid
+                    Children =
                     {
-                        Children =
-                        {
-                            new Image { Aspect = Aspect.AspectFill }
-                                .Bind(Image.SourceProperty, nameof(ContinueListeningItem.CoverImagePath), converter: CoverThumbnailConverter.Small),
-                            CoverImageView.CreatePrivacyShield(nameof(ContinueListeningItem.IsNsfw), compact: true)
-                        }
+                        new Image { Aspect = Aspect.AspectFill }
+                            .Bind(Image.SourceProperty, nameof(ContinueListeningItem.CoverImagePath), converter: CoverThumbnailConverter.Small),
+                        CoverImageView.CreatePrivacyShield(nameof(ContinueListeningItem.IsNsfw), compact: true)
                     }
-                };
+                }
+            };
 
-                var title = new Label { FontSize = AppFontSizes.BodyBold, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
-                    .Bind(Label.TextProperty, nameof(ContinueListeningItem.Title))
-                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
+            var title = new Label { FontSize = AppFontSizes.BodyBold, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
+                .Bind(Label.TextProperty, nameof(ContinueListeningItem.Title))
+                .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
 
-                var subtitle = new Label { FontSize = AppFontSizes.Caption, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
-                    .Bind(Label.TextProperty, nameof(ContinueListeningItem.SubtitleText))
-                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
+            var subtitle = new Label { FontSize = AppFontSizes.Caption, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
+                .Bind(Label.TextProperty, nameof(ContinueListeningItem.SubtitleText))
+                .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
 
-                var bar = new ProgressBar { HeightRequest = 4 }
-                    .Bind(ProgressBar.ProgressProperty, nameof(ContinueListeningItem.ProgressRatio))
-                    .AppThemeBinding(ProgressBar.ProgressColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
+            var bar = new ProgressBar { HeightRequest = 4 }
+                .Bind(ProgressBar.ProgressProperty, nameof(ContinueListeningItem.ProgressRatio))
+                .AppThemeBinding(ProgressBar.ProgressColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
 
-                var card = new Border
+            var card = new Border
+            {
+                StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassCardRadius },
+                WidthRequest = 264,
+                Padding = new Thickness(10),
+                Content = new Grid
                 {
-                    StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassCardRadius },
-                    WidthRequest = 264,
-                    Padding = new Thickness(10),
-                    Content = new Grid
+                    ColumnDefinitions = Columns.Define(Auto, Star),
+                    ColumnSpacing = 10,
+                    Children =
                     {
-                        ColumnDefinitions = Columns.Define(Auto, Star),
-                        ColumnSpacing = 10,
-                        Children =
+                        cover.Column(0),
+                        new VerticalStackLayout
                         {
-                            cover.Column(0),
-                            new VerticalStackLayout
-                            {
-                                Spacing = 4,
-                                VerticalOptions = LayoutOptions.Center,
-                                Children = { title, subtitle, bar }
-                            }.Column(1)
-                        }
+                            Spacing = 4,
+                            VerticalOptions = LayoutOptions.Center,
+                            Children = { title, subtitle, bar }
+                        }.Column(1)
                     }
-                }.Glass();
+                }
+            }.Glass();
 
-                var tap = new TapGestureRecognizer();
-                tap.SetBinding(TapGestureRecognizer.CommandProperty, new Binding(nameof(MainViewModel.ResumeWorkCommand), source: viewModel));
-                tap.SetBinding(TapGestureRecognizer.CommandParameterProperty, ".");
-                card.GestureRecognizers.Add(tap);
-                return card;
-            })
-        }
-        .Bind(CollectionView.ItemsSourceProperty, nameof(MainViewModel.ContinueListening));
+            var tap = new TapGestureRecognizer();
+            tap.SetBinding(TapGestureRecognizer.CommandProperty, new Binding(nameof(MainViewModel.ResumeWorkCommand), source: viewModel));
+            tap.SetBinding(TapGestureRecognizer.CommandParameterProperty, ".");
+            card.GestureRecognizers.Add(tap);
+            return card;
+        }));
+        itemsStack.SetBinding(BindableLayout.ItemsSourceProperty, nameof(MainViewModel.ContinueListening));
+
+        var scroller = new ScrollView
+        {
+            Orientation = ScrollOrientation.Horizontal,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Never,
+            HeightRequest = 96,
+            Content = itemsStack
+        };
 
         return new VerticalStackLayout
         {
             Spacing = 6,
-            Margin = new Thickness(12, 0, 12, 10),
+            Margin = new Thickness(12, 0, 12, 8),
             Children =
             {
                 GlassTheme.SectionLabel("CONTINUE LISTENING"),
-                list
+                scroller
             }
         }
         .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasContinueListening));

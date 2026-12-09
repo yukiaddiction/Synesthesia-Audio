@@ -57,7 +57,8 @@ public class AndroidAudioPlatformService : IAudioPlatformService
         global::Android.Graphics.Bitmap? artwork = null;
         if (!isRedacted && !string.IsNullOrEmpty(coverPath) && File.Exists(coverPath))
         {
-            try { artwork = global::Android.Graphics.BitmapFactory.DecodeFile(coverPath); }
+            // Reuse the subsampled (<=512px) cached bitmap instead of full-resolution BitmapFactory.DecodeFile.
+            try { artwork = Platforms.Android.MediaPlaybackForegroundService.LoadArtworkBitmap(coverPath); }
             catch (Exception ex) { _logger.LogDebug(ex, "Decoding initial MediaSession artwork failed"); }
         }
         Platforms.Android.MediaSessionHelper.UpdateMetadata(trackTitle, resolvedArtist, durationMs, artwork: artwork);

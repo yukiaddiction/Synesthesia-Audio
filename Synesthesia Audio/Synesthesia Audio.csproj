@@ -54,9 +54,14 @@
 		     VTuber/Drama CD presets, synesthesia.json sidecars, format/edition variant switching,
 		     per-work resume, Continue Listening, cross-work playlists), Bundled Extras Viewer
 		     (images, auto-encoding Shift-JIS/UTF scripts, native in-app PDF booklet rendering),
-		     and Synced Subtitles & Script Viewer with bilingual JP/EN support. -->
-		<ApplicationDisplayVersion>2.5.0</ApplicationDisplayVersion>
-		<ApplicationVersion>10</ApplicationVersion>
+		     and Synced Subtitles & Script Viewer with bilingual JP/EN support.
+		     2.5.1: patch - switch Android Mono GC bridge to `new` (fixing .NET 9 Tarjan bridge
+		     SIGABRT), update Continue Listening in-place instead of rebuilding every 5s during
+		     playback, subsample Android MediaSession artwork, and fix frontpage card placement
+		     blank spaces by moving Continue Listening out of CollectionView.Header with uniform
+		     card heights. -->
+		<ApplicationDisplayVersion>2.5.1</ApplicationDisplayVersion>
+		<ApplicationVersion>11</ApplicationVersion>
 
 		<!-- To develop, package, and publish an app to the Microsoft Store, see: https://aka.ms/MauiTemplateUnpackaged -->
 		<WindowsPackageType>None</WindowsPackageType>
@@ -124,6 +129,11 @@
 		<PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
 		<PackageReference Include="Microsoft.Extensions.Http" Version="9.0.8" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="9.0.8" />
+	</ItemGroup>
+
+	<ItemGroup Condition="$(TargetFramework.Contains('-android'))">
+		<!-- Avoids .NET 9 Mono SGen Tarjan bridge SIGABRT (sgen-tarjan-bridge.c:1171 color_visible_to_client). -->
+		<AndroidEnvironment Include="Platforms\Android\Environment.txt" />
 	</ItemGroup>
 
 	<ItemGroup>

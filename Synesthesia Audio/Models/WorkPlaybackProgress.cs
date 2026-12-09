@@ -28,27 +28,60 @@ public sealed class WorkPlaybackProgress
 
 /// <summary>
 /// Presentation wrapper for the "Continue Listening" horizontal strip on the library shelf.
+/// Implements INotifyPropertyChanged so periodic playback ticks update items in-place without rebuilding views.
 /// </summary>
-public sealed class ContinueListeningItem
+public sealed class ContinueListeningItem : CommunityToolkit.Mvvm.ComponentModel.ObservableObject
 {
-    public WorkMetadata Work { get; init; } = null!;
-    public WorkPlaybackProgress Progress { get; init; } = null!;
-    public string CoverImagePath => Work.CoverImagePath;
-    public bool IsNsfw => Work.IsNsfw;
-    public string Title => !string.IsNullOrWhiteSpace(Work.TranslatedTitle) ? Work.TranslatedTitle : Work.Title;
-    public double ProgressRatio => Progress.ProgressRatio;
+    private WorkMetadata _work = null!;
+    private WorkPlaybackProgress _progress = null!;
+
+    public WorkMetadata Work
+    {
+        get => _work;
+        init => _work = value;
+    }
+
+    public WorkPlaybackProgress Progress
+    {
+        get => _progress;
+        init => _progress = value;
+    }
+
+    public string CoverImagePath => _work.CoverImagePath;
+    public bool IsNsfw => _work.IsNsfw;
+    public string Title => !string.IsNullOrWhiteSpace(_work.TranslatedTitle) ? _work.TranslatedTitle : _work.Title;
+    public double ProgressRatio => _progress.ProgressRatio;
 
     public string SubtitleText
     {
         get
         {
-            var pos = TimeSpan.FromSeconds(Math.Max(0, Progress.PositionSeconds));
+            var pos = TimeSpan.FromSeconds(Math.Max(0, _progress.PositionSeconds));
             var timeText = pos.TotalHours >= 1
                 ? $"{(int)pos.TotalHours}:{pos.Minutes:D2}:{pos.Seconds:D2}"
                 : pos.ToString(@"mm\:ss");
-            return string.IsNullOrWhiteSpace(Progress.LastTrackTitle)
+            return string.IsNullOrWhiteSpace(_progress.LastTrackTitle)
                 ? $"Resume at {timeText}"
-                : $"{Progress.LastTrackTitle} \u00B7 {timeText}";
+                : $"{_progress.LastTrackTitle} \u00B7 {timeText}";
         }
+    }
+
+    public void Update(WorkMetadata work, WorkPlaybackProgress progress)
+    {
+        var workChanged = !ReferenceEquals(_work, work);
+        _work = work;
+        _progress = progress;
+
+        if (workChanged)
+        {
+            OnPropertyChanged(nameof(Work));
+            OnPropertyChanged(nameof(CoverImagePath));
+            OnPropertyChanged(nameof(IsNsfw));
+            OnPropertyChanged(nameof(Title));
+        }
+
+        OnPropertyChanged(nameof(Progress));
+        OnPropertyChanged(nameof(ProgressRatio));
+        OnPropertyChanged(nameof(SubtitleText));
     }
 }

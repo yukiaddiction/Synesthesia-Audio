@@ -15,6 +15,12 @@ public static class CoverImageView
     public static Grid Create(string pathBinding, int thumbnailEdge, double? heightRequest = null,
         Aspect aspect = Aspect.AspectFill, View? placeholderContent = null, View? overlay = null)
     {
+        var thumbnailConverter = thumbnailEdge == CoverThumbnails.CardEdge
+            ? Converters.CoverThumbnailConverter.Card
+            : thumbnailEdge == CoverThumbnails.SmallEdge
+                ? Converters.CoverThumbnailConverter.Small
+                : new Converters.CoverThumbnailConverter { Edge = thumbnailEdge };
+
         var placeholder = new Grid
         {
             BackgroundColor = AppColors.CoverPlaceholder,
@@ -31,11 +37,11 @@ public static class CoverImageView
                 }
             }
         }
-        .Bind(VisualElement.IsVisibleProperty, pathBinding, converter: new Converters.EmptyStringToTrueConverter());
+        .Bind(VisualElement.IsVisibleProperty, pathBinding, converter: Converters.EmptyStringToTrueConverter.Instance);
 
         var image = new Image { Aspect = aspect }
-            .Bind(Image.SourceProperty, pathBinding, converter: new Converters.CoverThumbnailConverter { Edge = thumbnailEdge })
-            .Bind(VisualElement.IsVisibleProperty, pathBinding, converter: new Converters.EmptyStringToFalseConverter());
+            .Bind(Image.SourceProperty, pathBinding, converter: thumbnailConverter)
+            .Bind(VisualElement.IsVisibleProperty, pathBinding, converter: Converters.EmptyStringToFalseConverter.Instance);
 
         if (heightRequest is { } height)
         {

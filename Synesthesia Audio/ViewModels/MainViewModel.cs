@@ -137,9 +137,85 @@ public partial class MainViewModel : BaseViewModel, IDisposable
         MainThread.BeginInvokeOnMainThread(() =>
         {
             RebuildContinueListening();
-            if (SelectedStatusFilter != "All" || SortOption == "Recently Played")
+            if (NeedsShelfRefreshForProgress(workFolderPath))
                 ApplyFilters();
         });
+    }
+
+    private bool NeedsShelfRefreshForProgress(string workFolderPath)
+    {
+        var normPath = ScanListing.NormalizePath(workFolderPath);
+        if (string.IsNullOrEmpty(normPath)) return false;
+
+        var currentIndex = -1;
+        for (var i = 0; i < Albums.Count; i++)
+        {
+            if (string.Equals(ScanListing.NormalizePath(Albums[i].FolderPath), normPath, StringComparison.OrdinalIgnoreCase))
+            {
+                currentIndex = i;
+                break;
+            }
+        }
+
+        if (SortOption == "Recently Played" && currentIndex > 0)
+            return true;
+
+        if (SelectedStatusFilter != "All")
+        {
+            var expectedStatus = SelectedStatusFilter switch
+            {
+                "In Progress" => WorkPlayStatus.InProgress,
+                "Completed" => WorkPlayStatus.Completed,
+                _ => WorkPlayStatus.Unplayed
+            };
+
+            var matchesStatus = _workProgressService.GetStatus(workFolderPath) == expectedStatus;
+            var currentlyShown = currentIndex >= 0;
+
+            if (currentlyShown && !matchesStatus)
+                return true;
+
+            if (!currentlyShown && matchesStatus)
+            {
+                var work = _allWorks.FirstOrDefault(w =>
+                    string.Equals(ScanListing.NormalizePath(w.FolderPath), normPath, StringComparison.OrdinalIgnoreCase));
+                if (work != null && MatchesNonStatusFilters(work))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool MatchesNonStatusFilters(WorkMetadata w)
+    {
+        if (string.Equals(SelectedFilter, FilterR18, StringComparison.OrdinalIgnoreCase) && !w.IsNsfw)
+            return false;
+        if (string.Equals(SelectedFilter, FilterAllAge, StringComparison.OrdinalIgnoreCase) && !w.IsSfw)
+            return false;
+
+        if (SelectedSourceFilter != "All")
+        {
+            var expectedSource = WorkSources.FromDisplayName(SelectedSourceFilter);
+            if (!string.Equals(w.EffectiveSourceType, expectedSource, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(SearchText))
+        {
+            var query = SearchText.Trim();
+            var matchesQuery =
+                (w.Title?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.TranslatedTitle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.ProductId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.Series?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.Genre?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.Circle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.VA?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false);
+            if (!matchesQuery) return false;
+        }
+
+        return true;
     }
 
     private void OnR18Locked(object? sender, EventArgs e)
@@ -295,8 +371,10 @@ public partial class MainViewModel : BaseViewModel, IDisposable
 
             await MainThread.InvokeOnMainThreadAsync(() =>
             {
-                ApplyFilters();
+                // Make the CollectionView visible before populating Albums so MAUI Android measures
+                // the GridLayoutManager against real bounds instead of a collapsed (IsVisible=false) host.
                 OnPropertyChanged(nameof(HasFolderSelected));
+                ApplyFilters();
             });
 
             var basePath = _settingsService.CurrentSettings.BaseAudioFolderPath;
@@ -811,13 +889,13 @@ public partial class MainViewModel : BaseViewModel, IDisposable
     {
         _allWorks.Clear();
         Albums.Clear();
+        ContinueListening.Clear();
+        OnPropertyChanged(nameof(HasContinueListening));
         SelectedWork = null;
     }
 
     private void RebuildContinueListening()
     {
-        ContinueListening.Clear();
-
         var workLookup = new Dictionary<string, WorkMetadata>(StringComparer.OrdinalIgnoreCase);
         foreach (var w in _allWorks)
         {
@@ -825,6 +903,7 @@ public partial class MainViewModel : BaseViewModel, IDisposable
             if (!string.IsNullOrEmpty(key)) workLookup[key] = w;
         }
 
+        var desired = new List<(string Key, WorkMetadata Work, WorkPlaybackProgress Progress)>();
         foreach (var progress in _workProgressService.GetRecentlyPlayed(max: 10))
         {
             if (progress.Status != WorkPlayStatus.InProgress || !progress.HasResumePoint) continue;
@@ -836,10 +915,68 @@ public partial class MainViewModel : BaseViewModel, IDisposable
             if (string.Equals(SelectedFilter, FilterAllAge, StringComparison.OrdinalIgnoreCase) && !work.IsSfw) continue;
             if (string.Equals(SelectedFilter, FilterR18, StringComparison.OrdinalIgnoreCase) && !work.IsNsfw) continue;
 
-            ContinueListening.Add(new ContinueListeningItem { Work = work, Progress = progress });
+            desired.Add((key, work, progress));
         }
 
-        OnPropertyChanged(nameof(HasContinueListening));
+        var wasVisible = ContinueListening.Count > 0;
+
+        // Fast path: same ordered works (every 5-second playback tick) — update bindings in-place with zero view churn.
+        if (desired.Count == ContinueListening.Count)
+        {
+            var sameOrder = true;
+            for (var i = 0; i < desired.Count; i++)
+            {
+                if (!string.Equals(ScanListing.NormalizePath(ContinueListening[i].Work.FolderPath), desired[i].Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    sameOrder = false;
+                    break;
+                }
+            }
+
+            if (sameOrder)
+            {
+                for (var i = 0; i < desired.Count; i++)
+                    ContinueListening[i].Update(desired[i].Work, desired[i].Progress);
+                return;
+            }
+        }
+
+        // Reconcile membership/order changes cleanly without tearing down surviving item views.
+        var desiredKeys = new HashSet<string>(desired.Select(d => d.Key), StringComparer.OrdinalIgnoreCase);
+        for (var i = ContinueListening.Count - 1; i >= 0; i--)
+        {
+            var key = ScanListing.NormalizePath(ContinueListening[i].Work.FolderPath);
+            if (!desiredKeys.Contains(key))
+                ContinueListening.RemoveAt(i);
+        }
+
+        for (var targetIndex = 0; targetIndex < desired.Count; targetIndex++)
+        {
+            var (key, work, progress) = desired[targetIndex];
+            var existingIndex = -1;
+            for (var i = targetIndex; i < ContinueListening.Count; i++)
+            {
+                if (string.Equals(ScanListing.NormalizePath(ContinueListening[i].Work.FolderPath), key, StringComparison.OrdinalIgnoreCase))
+                {
+                    existingIndex = i;
+                    break;
+                }
+            }
+
+            if (existingIndex >= 0)
+            {
+                ContinueListening[existingIndex].Update(work, progress);
+                if (existingIndex != targetIndex)
+                    ContinueListening.Move(existingIndex, targetIndex);
+            }
+            else
+            {
+                ContinueListening.Insert(targetIndex, new ContinueListeningItem { Work = work, Progress = progress });
+            }
+        }
+
+        if (wasVisible != (ContinueListening.Count > 0))
+            OnPropertyChanged(nameof(HasContinueListening));
     }
 
     public void Dispose()
