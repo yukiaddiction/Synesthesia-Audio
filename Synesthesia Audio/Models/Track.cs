@@ -24,6 +24,9 @@ public partial class Track : ObservableObject
     public bool IsNsfw { get; set; }
 
     [JsonIgnore]
+    public string WorkFolderPath { get; set; } = string.Empty;
+
+    [JsonIgnore]
     [ObservableProperty]
     private TimeSpan _duration;
 }

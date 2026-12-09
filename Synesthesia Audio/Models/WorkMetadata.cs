@@ -13,7 +13,28 @@ public class WorkMetadata
     public string CoverImagePath { get; set; } = string.Empty;
     public string Genre { get; set; } = string.Empty;
     public string AgeRating { get; set; } = Synesthesia_Audio.Core.AgeRatings.Sfw;
-    public bool IsDlsiteWork => !string.IsNullOrEmpty(ProductId);
+    public string SourceType { get; set; } = string.Empty;
+    public string SourceUrl { get; set; } = string.Empty;
+    public string Series { get; set; } = string.Empty;
+    public string ReleaseDate { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public string EffectiveSourceType => Synesthesia_Audio.Core.WorkSources.Infer(SourceType, ProductId);
+
+    [JsonIgnore]
+    public string SourceDisplayName => Synesthesia_Audio.Core.WorkSources.DisplayName(EffectiveSourceType);
+
+    [JsonIgnore]
+    public bool IsDlsiteWork => string.Equals(EffectiveSourceType, Synesthesia_Audio.Core.WorkSources.DLsite, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(ProductId);
+
+    [JsonIgnore]
+    public bool IsBoothWork => string.Equals(EffectiveSourceType, Synesthesia_Audio.Core.WorkSources.Booth, StringComparison.OrdinalIgnoreCase);
+
+    [JsonIgnore]
+    public bool HasProductBadge => !string.IsNullOrEmpty(ProductId) || EffectiveSourceType != Synesthesia_Audio.Core.WorkSources.Local;
+
+    [JsonIgnore]
+    public string ProductBadgeText => !string.IsNullOrEmpty(ProductId) ? ProductId : SourceDisplayName;
 
     // Goes through AgeRatings because older cache files can hold a null AgeRating.
     public bool IsNsfw => Synesthesia_Audio.Core.AgeRatings.IsNsfw(AgeRating);

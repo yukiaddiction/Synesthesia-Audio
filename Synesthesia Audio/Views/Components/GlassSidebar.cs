@@ -16,6 +16,7 @@ public sealed class GlassSidebar : Border
     private readonly GlassNavItem _all;
     private readonly GlassNavItem _allAge;
     private readonly GlassNavItem _r18;
+    private readonly GlassNavItem _playlists;
     private readonly GlassNavItem _settings;
 
     private MainViewModel? _viewModel;
@@ -37,6 +38,7 @@ public sealed class GlassSidebar : Border
         _all = new GlassNavItem("All works", (_, _) => NavigateAsync(MainViewModel.FilterAll, "//Library"));
         _allAge = new GlassNavItem("All Age", (_, _) => NavigateAsync(MainViewModel.FilterAllAge, "//Library"));
         _r18 = new GlassNavItem("R-18", (_, _) => NavigateAsync(MainViewModel.FilterR18, "//Library"));
+        _playlists = new GlassNavItem("Playlists", (_, _) => NavigateAsync(null, "//Playlists"));
         _settings = new GlassNavItem("Settings", (_, _) => NavigateAsync(null, "//Settings"));
 
         var brand = new Grid
@@ -72,6 +74,7 @@ public sealed class GlassSidebar : Border
                 _all,
                 _allAge,
                 _r18,
+                _playlists,
                 new BoxView { HeightRequest = 1, Margin = new Thickness(8, 10) }
                     .AppThemeBinding(BoxView.ColorProperty, AppColors.GlassStrokeEdgeLight, AppColors.GlassStrokeEdgeDark),
                 _settings
@@ -163,13 +166,16 @@ public sealed class GlassSidebar : Border
     {
         var location = Shell.Current?.CurrentState?.Location?.OriginalString ?? string.Empty;
         var onSettings = location.Contains("Settings", StringComparison.OrdinalIgnoreCase);
+        var onPlaylists = location.Contains("Playlists", StringComparison.OrdinalIgnoreCase);
+        var onLibrary = !onSettings && !onPlaylists;
         var isNsfw = string.Equals(_viewModel?.SelectedFilter, MainViewModel.FilterR18, StringComparison.OrdinalIgnoreCase);
         var isAllAge = string.Equals(_viewModel?.SelectedFilter, MainViewModel.FilterAllAge, StringComparison.OrdinalIgnoreCase);
 
         _settings.SetActive(onSettings);
-        _all.SetActive(!onSettings && !isNsfw && !isAllAge);
-        _allAge.SetActive(!onSettings && !isNsfw && isAllAge);
-        _r18.SetActive(!onSettings && isNsfw);
+        _playlists.SetActive(onPlaylists);
+        _all.SetActive(onLibrary && !isNsfw && !isAllAge);
+        _allAge.SetActive(onLibrary && !isNsfw && isAllAge);
+        _r18.SetActive(onLibrary && isNsfw);
     }
 
     private async void NavigateAsync(string? filter, string route)

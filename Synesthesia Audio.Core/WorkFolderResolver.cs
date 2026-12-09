@@ -8,8 +8,8 @@ namespace Synesthesia_Audio.Core;
 /// </summary>
 public static class WorkFolderResolver
 {
-    // "RJ" plus 6-8 digits anywhere in the name, e.g. "RJ01234567"; case-insensitive.
-    public static readonly Regex ProductIdPattern = new(@"RJ\d{6,8}", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    // DLsite "RJ" plus 6-8 digits, or Booth "BOOTH" plus 5-9 digits (optional separator) anywhere in the name.
+    public static readonly Regex ProductIdPattern = new(@"(?:RJ\d{6,8}|BOOTH[\s_\-]?\d{5,9})", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     // Whole name is a part keyword, optionally followed by spaces/_/- and a number: "CD1", "Disc 2", "vol_3", "bonus".
     private static readonly Regex DiscFolderPattern = new(

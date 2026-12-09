@@ -14,6 +14,8 @@ public sealed class CoverUrlPolicyTests
     [InlineData("https://dlsite.com/image.jpg")]
     [InlineData("https://static.dlsite.jp/image.jpg")]
     [InlineData("https://dl.format.co.jp/image.jpg")]
+    [InlineData("https://booth.pximg.net/abc/cover.png")]
+    [InlineData("https://booth.pm/cover.jpg")]
     public void Https_from_a_dlsite_host_is_allowed(string url)
     {
         Assert.True(CoverUrlPolicy.IsAllowed(url));

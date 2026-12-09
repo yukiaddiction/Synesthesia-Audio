@@ -17,6 +17,8 @@ public partial class MainViewModel : BaseViewModel, IDisposable
     private readonly ScanFolderService _scanService;
     private readonly SettingsService _settingsService;
     private readonly ScanStateService _scanStateService;
+    private readonly WorkProgressService _workProgressService;
+    private readonly AudioService _audioService;
     public DiscreetModeService DiscreetMode { get; }
     private List<WorkMetadata> _allWorks = new();
 
@@ -26,6 +28,8 @@ public partial class MainViewModel : BaseViewModel, IDisposable
     private readonly INavigationService _navigation;
 
     public ObservableCollection<WorkMetadata> Albums { get; set; } = new();
+    public ObservableCollection<ContinueListeningItem> ContinueListening { get; } = new();
+    public bool HasContinueListening => ContinueListening.Count > 0;
 
     // The only filter that includes works with an unknown rating.
     public const string FilterAll = "All";
@@ -52,7 +56,28 @@ public partial class MainViewModel : BaseViewModel, IDisposable
 
     private static readonly string[] SortOptions =
     {
-        "Title A-Z", "Title Z-A", "RJ Code Newest", "RJ Code Oldest", "Circle A-Z", "VA A-Z"
+        "Title A-Z", "Title Z-A", "Recently Played", "RJ Code Newest", "RJ Code Oldest", "Circle A-Z", "VA A-Z"
+    };
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SourceFilterLabel))]
+    private string _selectedSourceFilter = "All";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusFilterLabel))]
+    private string _selectedStatusFilter = "All";
+
+    public string SourceFilterLabel => SelectedSourceFilter == "All" ? "Source: All" : $"Source: {SelectedSourceFilter}";
+    public string StatusFilterLabel => SelectedStatusFilter == "All" ? "Status: All" : $"Status: {SelectedStatusFilter}";
+
+    private static readonly string[] SourceFilterOptions =
+    {
+        "All", "DLsite", "Booth", "VTuber Voice Pack", "Drama CD", "Local / Other"
+    };
+
+    private static readonly string[] StatusFilterOptions =
+    {
+        "All", "Unplayed", "In Progress", "Completed"
     };
 
     [ObservableProperty]
@@ -81,12 +106,14 @@ public partial class MainViewModel : BaseViewModel, IDisposable
 
     public bool HasFolderSelected => !string.IsNullOrEmpty(_settingsService.CurrentSettings.BaseAudioFolderPath);
 
-    public MainViewModel(ScanFolderService scanService, SettingsService settingsService, LibraryCacheService cacheService, ScanStateService scanStateService, DiscreetModeService discreetMode, IDialogService dialogService, INavigationService navigationService, ILoggerFactory loggerFactory)
+    public MainViewModel(ScanFolderService scanService, SettingsService settingsService, LibraryCacheService cacheService, ScanStateService scanStateService, WorkProgressService workProgressService, AudioService audioService, DiscreetModeService discreetMode, IDialogService dialogService, INavigationService navigationService, ILoggerFactory loggerFactory)
     {
         _scanService = scanService;
         _settingsService = settingsService;
         _cacheService = cacheService;
         _scanStateService = scanStateService;
+        _workProgressService = workProgressService;
+        _audioService = audioService;
         DiscreetMode = discreetMode;
         _logger = loggerFactory.CreateLogger<MainViewModel>();
         _dialog = dialogService;
@@ -100,8 +127,19 @@ public partial class MainViewModel : BaseViewModel, IDisposable
         _sortOption = Preferences.Get("LastSortOption", SortOptions[0]);
 
         DiscreetMode.R18Locked += OnR18Locked;
+        _workProgressService.ProgressChanged += OnWorkProgressChanged;
 
         _logger.LogInformation("MainViewModel initialized — filter: {Filter}, sort: {Sort}", savedFilter, SortOption);
+    }
+
+    private void OnWorkProgressChanged(object? sender, string workFolderPath)
+    {
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            RebuildContinueListening();
+            if (SelectedStatusFilter != "All" || SortOption == "Recently Played")
+                ApplyFilters();
+        });
     }
 
     private void OnR18Locked(object? sender, EventArgs e)
@@ -140,6 +178,57 @@ public partial class MainViewModel : BaseViewModel, IDisposable
 
     [RelayCommand]
     private void LockR18() => DiscreetMode.LockR18();
+
+    [RelayCommand]
+    private async Task ShowSourceFilterOptionsAsync()
+    {
+        var choice = await _dialog.ChooseAsync("Filter by Source", "Cancel", SourceFilterOptions);
+        if (!string.IsNullOrEmpty(choice) && choice != "Cancel")
+            SelectedSourceFilter = choice;
+    }
+
+    [RelayCommand]
+    private async Task ShowStatusFilterOptionsAsync()
+    {
+        var choice = await _dialog.ChooseAsync("Filter by Play Status", "Cancel", StatusFilterOptions);
+        if (!string.IsNullOrEmpty(choice) && choice != "Cancel")
+            SelectedStatusFilter = choice;
+    }
+
+    [RelayCommand]
+    private async Task ResumeWorkAsync(ContinueListeningItem? item)
+    {
+        if (item?.Work == null) return;
+
+        if (item.Work.IsNsfw && DiscreetMode.IsR18LockedNow)
+        {
+            if (!await DiscreetMode.EnsureR18UnlockedAsync("Authenticate to resume this R-18 work"))
+                return;
+        }
+
+        var tracks = item.Work.SubAlbums.SelectMany(sa => sa.Tracks).ToList();
+        foreach (var t in tracks)
+        {
+            t.CoverImagePath = item.Work.CoverImagePath;
+            t.VoiceActors = item.Work.VA;
+            t.IsNsfw = item.Work.IsNsfw;
+            t.WorkFolderPath = item.Work.FolderPath;
+        }
+
+        var match = tracks.FirstOrDefault(t => string.Equals(t.FilePath, item.Progress.LastTrackFilePath, StringComparison.OrdinalIgnoreCase))
+                 ?? tracks.FirstOrDefault();
+        if (match == null)
+        {
+            await OpenAlbumAsync(item.Work);
+            return;
+        }
+
+        _audioService.SetCurrentAlbumFolderPath(item.Work.FolderPath);
+        _audioService.PlayTrackAtPosition(match, tracks, item.Progress.PositionSeconds);
+    }
+
+    partial void OnSelectedSourceFilterChanged(string value) => ApplyFilters();
+    partial void OnSelectedStatusFilterChanged(string value) => ApplyFilters();
 
     private Timer? _searchDebounceTimer;
 
@@ -187,7 +276,7 @@ public partial class MainViewModel : BaseViewModel, IDisposable
         try
         {
             // Stores load lazily; reading before they finish shows an empty library and makes every folder look new.
-            await Task.WhenAll(_cacheService.Loaded, _settingsService.Loaded, _scanStateService.Loaded);
+            await Task.WhenAll(_cacheService.Loaded, _settingsService.Loaded, _scanStateService.Loaded, _workProgressService.Loaded);
             DiscreetMode.SyncFromSettings();
 
             if (DiscreetMode.IsR18LockedNow && !string.Equals(SelectedFilter, FilterAllAge, StringComparison.OrdinalIgnoreCase))
@@ -511,6 +600,23 @@ public partial class MainViewModel : BaseViewModel, IDisposable
         else if (string.Equals(SelectedFilter, FilterAllAge, StringComparison.OrdinalIgnoreCase))
             filtered = filtered.Where(w => w.IsSfw);
 
+        if (SelectedSourceFilter != "All")
+        {
+            var expectedSource = WorkSources.FromDisplayName(SelectedSourceFilter);
+            filtered = filtered.Where(w => string.Equals(w.EffectiveSourceType, expectedSource, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (SelectedStatusFilter != "All")
+        {
+            var expectedStatus = SelectedStatusFilter switch
+            {
+                "In Progress" => WorkPlayStatus.InProgress,
+                "Completed" => WorkPlayStatus.Completed,
+                _ => WorkPlayStatus.Unplayed
+            };
+            filtered = filtered.Where(w => _workProgressService.GetStatus(w.FolderPath) == expectedStatus);
+        }
+
         if (!string.IsNullOrWhiteSpace(SearchText))
         {
             var query = SearchText.Trim();
@@ -518,6 +624,7 @@ public partial class MainViewModel : BaseViewModel, IDisposable
                 (w.Title?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 (w.TranslatedTitle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 (w.ProductId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (w.Series?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 (w.Genre?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 (w.Circle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 (w.VA?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
@@ -527,6 +634,7 @@ public partial class MainViewModel : BaseViewModel, IDisposable
         filtered = SortOption switch
         {
             "Title Z-A" => filtered.OrderByDescending(w => w.Title, StringComparer.OrdinalIgnoreCase),
+            "Recently Played" => filtered.OrderByDescending(w => _workProgressService.GetLastPlayedUtc(w.FolderPath)).ThenBy(w => w.Title, StringComparer.OrdinalIgnoreCase),
             "RJ Code Newest" => filtered.OrderByDescending(w => GetRjNumber(w.ProductId)),
             "RJ Code Oldest" => filtered.OrderBy(w => GetRjNumber(w.ProductId)),
             "Circle A-Z" => filtered.OrderBy(w => w.Circle, StringComparer.OrdinalIgnoreCase).ThenBy(w => w.Title, StringComparer.OrdinalIgnoreCase),
@@ -537,6 +645,7 @@ public partial class MainViewModel : BaseViewModel, IDisposable
         var result = filtered.ToList();
         Albums = new ObservableCollection<WorkMetadata>(result);
         OnPropertyChanged(nameof(Albums));
+        RebuildContinueListening();
 
         // Never leave a filtered-out work (e.g. R-18 when switching to All Age) visible in the preview pane.
         if (SelectedWork != null && !result.Any(w => string.Equals(w.FolderPath, SelectedWork.FolderPath, StringComparison.OrdinalIgnoreCase)))
@@ -705,9 +814,38 @@ public partial class MainViewModel : BaseViewModel, IDisposable
         SelectedWork = null;
     }
 
+    private void RebuildContinueListening()
+    {
+        ContinueListening.Clear();
+
+        var workLookup = new Dictionary<string, WorkMetadata>(StringComparer.OrdinalIgnoreCase);
+        foreach (var w in _allWorks)
+        {
+            var key = ScanListing.NormalizePath(w.FolderPath);
+            if (!string.IsNullOrEmpty(key)) workLookup[key] = w;
+        }
+
+        foreach (var progress in _workProgressService.GetRecentlyPlayed(max: 10))
+        {
+            if (progress.Status != WorkPlayStatus.InProgress || !progress.HasResumePoint) continue;
+            var key = ScanListing.NormalizePath(progress.WorkFolderPath);
+            if (!workLookup.TryGetValue(key, out var work)) continue;
+
+            // Respect both active shelf filter and R-18 lock so adult works never appear on All Age or while locked.
+            if (work.IsNsfw && DiscreetMode.IsR18LockedNow) continue;
+            if (string.Equals(SelectedFilter, FilterAllAge, StringComparison.OrdinalIgnoreCase) && !work.IsSfw) continue;
+            if (string.Equals(SelectedFilter, FilterR18, StringComparison.OrdinalIgnoreCase) && !work.IsNsfw) continue;
+
+            ContinueListening.Add(new ContinueListeningItem { Work = work, Progress = progress });
+        }
+
+        OnPropertyChanged(nameof(HasContinueListening));
+    }
+
     public void Dispose()
     {
         DiscreetMode.R18Locked -= OnR18Locked;
+        _workProgressService.ProgressChanged -= OnWorkProgressChanged;
         lock (_scanPollLock)
         {
             _searchDebounceTimer?.Dispose();

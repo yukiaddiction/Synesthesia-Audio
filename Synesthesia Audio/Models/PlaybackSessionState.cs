@@ -17,4 +17,5 @@ public class PlaybackSessionTrack
     public string CoverImagePath { get; set; } = string.Empty;
     public string VoiceActors { get; set; } = string.Empty;
     public bool IsNsfw { get; set; }
+    public string WorkFolderPath { get; set; } = string.Empty;
 }

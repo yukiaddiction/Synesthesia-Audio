@@ -68,12 +68,23 @@ public static class MauiProgram
             client.DefaultRequestHeaders.Add("User-Agent", DLsiteService.DefaultUserAgent);
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 
+        builder.Services.AddHttpClient(HttpClients.Booth, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(AppConstants.DlsiteClientTimeoutSeconds);
+            client.DefaultRequestHeaders.Add("User-Agent", DLsiteService.DefaultUserAgent);
+            client.DefaultRequestHeaders.Add("Accept", "application/json");
+            client.DefaultRequestHeaders.Add("Accept-Language", "en,ja;q=0.9");
+        });
+
         // The HTTP factory rejects a reused handler, so the handler is transient and its captured state is the singleton.
         builder.Services.AddSingleton<RetryAfterState>();
         builder.Services.AddTransient<RetryAfterCaptureHandler>();
         builder.Services.AddSingleton<ITranslationService, TranslationService>();
         builder.Services.AddSingleton<NameRomanizationService>();
         builder.Services.AddSingleton<DLsiteService>();
+        builder.Services.AddSingleton<BoothService>();
+        builder.Services.AddSingleton<WorkProgressService>();
+        builder.Services.AddSingleton<PlaylistService>();
         builder.Services.AddSingleton<Synesthesia_Audio.Services.Cloud.ICloudProvider, Synesthesia_Audio.Services.Cloud.WebDavCloudProvider>();
         builder.Services.AddSingleton<Synesthesia_Audio.Services.Cloud.LocalHttpProxy>();
         builder.Services.AddSingleton<ScanStateService>();
@@ -96,11 +107,13 @@ public static class MauiProgram
 
         builder.Services.AddSingleton<MainViewModel>();
         builder.Services.AddTransient<AlbumViewModel>();
+        builder.Services.AddTransient<PlaylistsViewModel>();
         builder.Services.AddSingleton<SettingsViewModel>();
         builder.Services.AddTransient<LogViewerViewModel>();
 
         builder.Services.AddTransient<MainPage>();
         builder.Services.AddTransient<AlbumPage>();
+        builder.Services.AddTransient<PlaylistsPage>();
         builder.Services.AddTransient<TagMappingViewModel>();
         builder.Services.AddTransient<TagMappingPage>();
         builder.Services.AddTransient<SettingsPage>();

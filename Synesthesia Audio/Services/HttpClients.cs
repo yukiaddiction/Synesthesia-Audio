@@ -13,4 +13,6 @@ public static class HttpClients
     public const string Translation = "translation";
 
     public const string Cover = "cover";
+
+    public const string Booth = "booth";
 }

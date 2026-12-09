@@ -24,11 +24,13 @@ public partial class AudioService : ObservableObject, IDisposable
     private readonly IAudioPlatformService _platformService;
     private readonly DiscreetModeService _discreetMode;
     private readonly LibraryCacheService _cacheService;
+    private readonly WorkProgressService _workProgressService;
     private readonly IDialogService _dialog;
     private readonly ILogger<AudioService> _logger;
     private DateTime _lastSessionSave = DateTime.MinValue;
     private bool _isRestoringSession;
     private double _restorePositionSeconds;
+    private double _pendingStartPositionSeconds;
     private int _sourceGeneration;
 
     private int _consecutiveFailures;
@@ -42,7 +44,7 @@ public partial class AudioService : ObservableObject, IDisposable
         _durationObserved = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
 
-    public AudioService(SettingsService settingsService, Cloud.ICloudProvider cloudProvider, Cloud.LocalHttpProxy localHttpProxy, PlaybackSessionService sessionService, IAudioPlatformService platformService, DiscreetModeService discreetMode, LibraryCacheService cacheService, IDialogService dialogService, ILogger<AudioService> logger)
+    public AudioService(SettingsService settingsService, Cloud.ICloudProvider cloudProvider, Cloud.LocalHttpProxy localHttpProxy, PlaybackSessionService sessionService, IAudioPlatformService platformService, DiscreetModeService discreetMode, LibraryCacheService cacheService, WorkProgressService workProgressService, IDialogService dialogService, ILogger<AudioService> logger)
     {
         _settingsService = settingsService;
         _cloudProvider = cloudProvider;
@@ -51,6 +53,7 @@ public partial class AudioService : ObservableObject, IDisposable
         _platformService = platformService;
         _discreetMode = discreetMode;
         _cacheService = cacheService;
+        _workProgressService = workProgressService;
         _dialog = dialogService;
         _logger = logger;
 
@@ -462,6 +465,7 @@ public partial class AudioService : ObservableObject, IDisposable
         }
 
         // Save the live resume position BEFORE resetting Position/MediaElement state.
+        RecordWorkProgress();
         SaveSession();
 
         SetMediaElement(null);
@@ -568,12 +572,28 @@ public partial class AudioService : ObservableObject, IDisposable
 
     public void PlayTrack(Track track, List<Track> playlist)
     {
+        PlayTrackAtPosition(track, playlist, startPositionSeconds: 0);
+    }
+
+    public void PlayTrackAtPosition(Track track, List<Track> playlist, double startPositionSeconds)
+    {
+        RecordWorkProgress();
         lock (_playlistLock)
         {
             _playlist = playlist ?? new List<Track>();
             _currentIndex = _playlist.IndexOf(track);
         }
+        _pendingStartPositionSeconds = Math.Max(0, startPositionSeconds);
         PlayTrackInternal(track);
+    }
+
+    public void PlayPlaylist(List<Track> tracks, int startIndex = 0)
+    {
+        if (tracks == null || tracks.Count == 0) return;
+        var index = Math.Clamp(startIndex, 0, tracks.Count - 1);
+        var startTrack = tracks[index];
+        SetCurrentAlbumFolderPath(startTrack.WorkFolderPath);
+        PlayTrackAtPosition(startTrack, tracks, startPositionSeconds: 0);
     }
 
     private void PlayTrackInternal(Track? track)
@@ -603,6 +623,11 @@ PlayTrackInternalAsync(track).FireAndForget(ex => _logger.LogWarning(ex, "Backgr
             if (me == null) return;
 
             _isRestoringSession = false;
+            if (!string.IsNullOrEmpty(track.WorkFolderPath) &&
+                !string.Equals(track.WorkFolderPath, _currentAlbumFolderPath, StringComparison.OrdinalIgnoreCase))
+            {
+                SetCurrentAlbumFolderPath(track.WorkFolderPath);
+            }
             CurrentTrack = track;
             IsVideoTrack = track.FilePath.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase);
             var thisGen = Interlocked.Increment(ref _sourceGeneration);
@@ -865,6 +890,7 @@ ShowPlaybackAlertAsync(message).FireAndForget(ex => _logger.LogWarning(ex, "Back
         _pausedByFocusLoss = false;
         _isRestoringSession = false;
         me.Pause();
+        RecordWorkProgress();
         SaveSession();
     }
 
@@ -905,7 +931,8 @@ ShowPlaybackAlertAsync(message).FireAndForget(ex => _logger.LogWarning(ex, "Back
         FilePath = saved.FilePath,
         CoverImagePath = saved.CoverImagePath,
         VoiceActors = saved.VoiceActors,
-        IsNsfw = saved.IsNsfw
+        IsNsfw = saved.IsNsfw,
+        WorkFolderPath = saved.WorkFolderPath
     };
 
     private static PlaybackSessionTrack ToSessionTrack(Track track) => new()
@@ -915,8 +942,29 @@ ShowPlaybackAlertAsync(message).FireAndForget(ex => _logger.LogWarning(ex, "Back
         FilePath = track.FilePath,
         CoverImagePath = track.CoverImagePath,
         VoiceActors = track.VoiceActors,
-        IsNsfw = track.IsNsfw
+        IsNsfw = track.IsNsfw,
+        WorkFolderPath = track.WorkFolderPath
     };
+
+    private void RecordWorkProgress(bool trackCompleted = false)
+    {
+        var track = CurrentTrack;
+        if (track == null || string.IsNullOrEmpty(track.FilePath)) return;
+
+        var workPath = !string.IsNullOrEmpty(track.WorkFolderPath) ? track.WorkFolderPath : _currentAlbumFolderPath;
+        if (string.IsNullOrEmpty(workPath)) return;
+
+        var totalTracks = _cacheService.GetWork(workPath)?.SubAlbums?.Sum(sa => sa.Tracks.Count) ?? 0;
+        var title = !string.IsNullOrWhiteSpace(track.TranslatedTitle) ? track.TranslatedTitle : track.Title;
+        _workProgressService.RecordProgress(
+            workPath,
+            track.FilePath,
+            title,
+            Position.TotalSeconds,
+            Duration.TotalSeconds,
+            trackCompleted,
+            totalTracks);
+    }
 
     private bool IsCloudLibrary() =>
         Synesthesia_Audio.Core.StorageTypes.IsWebDav(_settingsService.CurrentSettings.StorageType);
@@ -980,6 +1028,7 @@ _sessionService.SaveAsync(dto).FireAndForget(ex => _logger.LogWarning(ex, "Backg
         if ((now - _lastSessionSave).TotalSeconds >= AppConstants.SessionSaveIntervalSeconds)
         {
             _lastSessionSave = now;
+            RecordWorkProgress();
             SaveSessionPosition();
         }
     }
@@ -1066,6 +1115,15 @@ _sessionService.SaveAsync(dto).FireAndForget(ex => _logger.LogWarning(ex, "Backg
             }
             else
             {
+                var startPos = _pendingStartPositionSeconds;
+                _pendingStartPositionSeconds = 0;
+                if (startPos > 0 && Duration.TotalSeconds > 0)
+                {
+                    var maxSeekSeconds = Math.Max(0, Duration.TotalSeconds - 0.5);
+                    var seekPos = TimeSpan.FromSeconds(Math.Clamp(startPos, 0, maxSeekSeconds));
+                    await me.SeekTo(seekPos);
+                    Position = seekPos;
+                }
                 _platformService.OnMediaOpened(resolved.Title, resolved.Artist, _currentAlbumFolderPath, durationMs, resolved.CoverPath, resolved.IsRedacted);
             }
         }
@@ -1078,6 +1136,7 @@ _sessionService.SaveAsync(dto).FireAndForget(ex => _logger.LogWarning(ex, "Backg
     private void OnMediaEnded(object? sender, EventArgs e)
     {
         _logger.LogInformation("OnMediaEnded fired");
+        RecordWorkProgress(trackCompleted: true);
         PlayNext(isAuto: true);
     }
 

@@ -17,6 +17,7 @@ public class AppShell : Shell
     private NavItem _allNav = null!;
     private NavItem _allAgeNav = null!;
     private NavItem _r18Nav = null!;
+    private NavItem _playlistsNav = null!;
     private NavItem _settingsNav = null!;
 
     private readonly ILogger<AppShell> _logger;
@@ -38,6 +39,13 @@ public class AppShell : Shell
             Title = "Library",
             Route = "Library",
             ContentTemplate = new DataTemplate(() => IPlatformApplication.Current!.Services.GetRequiredService<MainPage>())
+        });
+
+        Items.Add(new ShellContent
+        {
+            Title = "Playlists",
+            Route = "Playlists",
+            ContentTemplate = new DataTemplate(() => IPlatformApplication.Current!.Services.GetRequiredService<PlaylistsPage>())
         });
 
         Items.Add(new ShellContent
@@ -174,6 +182,24 @@ public class AppShell : Shell
             })
         });
 
+        _playlistsNav = CreateNavItem("Playlists");
+        _playlistsNav.Container.GestureRecognizers.Add(new TapGestureRecognizer
+        {
+            Command = new Command(async () =>
+            {
+                try
+                {
+                    FlyoutIsPresented = false;
+                    await GoToAsync("//Playlists");
+                    UpdateFlyoutSelection();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Flyout navigation failed (Playlists)");
+                }
+            })
+        });
+
         _settingsNav = CreateNavItem("Settings");
         _settingsNav.Container.GestureRecognizers.Add(new TapGestureRecognizer
         {
@@ -240,6 +266,7 @@ public class AppShell : Shell
                 _allNav.Container,
                 _allAgeNav.Container,
                 _r18Nav.Container,
+                _playlistsNav.Container,
 
                 new BoxView { HeightRequest = 1, Margin = new Thickness(4, 12, 4, 12) }
                     .AppThemeBinding(BoxView.ColorProperty, AppColors.GlassStrokeEdgeLight, AppColors.GlassStrokeEdgeDark),
@@ -299,6 +326,13 @@ public class AppShell : Shell
             return;
         }
 
+        bool isPlaylists = CurrentState?.Location?.OriginalString?.Contains("Playlists") == true;
+        if (isPlaylists)
+        {
+            SetSelectedNav(_playlistsNav);
+            return;
+        }
+
         var filter = _mainViewModel.SelectedFilter;
         if (string.Equals(filter, MainViewModel.FilterR18, StringComparison.OrdinalIgnoreCase))
         {
@@ -319,6 +353,7 @@ public class AppShell : Shell
         ApplyNavState(_allNav, ReferenceEquals(_allNav, selected));
         ApplyNavState(_allAgeNav, ReferenceEquals(_allAgeNav, selected));
         ApplyNavState(_r18Nav, ReferenceEquals(_r18Nav, selected));
+        ApplyNavState(_playlistsNav, ReferenceEquals(_playlistsNav, selected));
         ApplyNavState(_settingsNav, ReferenceEquals(_settingsNav, selected));
     }
 

@@ -31,8 +31,11 @@ public class MainPage : ContentPage
         // Required: without it every binding resolves against null and OnAppearing never initialises the
         // view model, so the library silently stays empty.
         BindingContext = viewModel;
+        var continueStrip = BuildContinueListeningStrip(viewModel);
+
         _collectionView = new CollectionView
         {
+            Header = continueStrip,
             // A blank area reads as a broken screen rather than a search with no matches.
             EmptyView = new Label
             {
@@ -237,13 +240,31 @@ public class MainPage : ContentPage
             }
         };
 
+        var filterBar = new HorizontalStackLayout
+        {
+            Spacing = AppLayout.SpacingSmall,
+            Margin = new Thickness(16, 0, 16, 8),
+            Children =
+            {
+                GlassTheme.PillButton("Source: All", AppFontSizes.Caption, height: 30)
+                    .Bind(Button.TextProperty, nameof(MainViewModel.SourceFilterLabel))
+                    .Bind(Button.CommandProperty, nameof(MainViewModel.ShowSourceFilterOptionsCommand)),
+
+                GlassTheme.PillButton("Status: All", AppFontSizes.Caption, height: 30)
+                    .Bind(Button.TextProperty, nameof(MainViewModel.StatusFilterLabel))
+                    .Bind(Button.CommandProperty, nameof(MainViewModel.ShowStatusFilterOptionsCommand))
+            }
+        }
+        .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasFolderSelected));
+
         var body = new Grid
         {
-            RowDefinitions = Rows.Define(Auto, Star),
+            RowDefinitions = Rows.Define(Auto, Auto, Star),
             Children =
             {
                 searchPill.Row(0),
-                contentGrid.Row(1)
+                filterBar.Row(1),
+                contentGrid.Row(2)
             }
         };
 
@@ -276,6 +297,90 @@ public class MainPage : ContentPage
         Content = scaffold;
 
         UpdateSubtitle();
+    }
+
+    private static View BuildContinueListeningStrip(MainViewModel viewModel)
+    {
+        var list = new CollectionView
+        {
+            ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 12 },
+            HeightRequest = 104,
+            SelectionMode = SelectionMode.None,
+            ItemTemplate = new DataTemplate(() =>
+            {
+                var cover = new Border
+                {
+                    StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+                    StrokeThickness = 0,
+                    WidthRequest = 68,
+                    HeightRequest = 68,
+                    Padding = 0,
+                    BackgroundColor = AppColors.CoverPlaceholder,
+                    Content = new Grid
+                    {
+                        Children =
+                        {
+                            new Image { Aspect = Aspect.AspectFill }
+                                .Bind(Image.SourceProperty, nameof(ContinueListeningItem.CoverImagePath), converter: CoverThumbnailConverter.Small),
+                            CoverImageView.CreatePrivacyShield(nameof(ContinueListeningItem.IsNsfw), compact: true)
+                        }
+                    }
+                };
+
+                var title = new Label { FontSize = AppFontSizes.BodyBold, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
+                    .Bind(Label.TextProperty, nameof(ContinueListeningItem.Title))
+                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
+
+                var subtitle = new Label { FontSize = AppFontSizes.Caption, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
+                    .Bind(Label.TextProperty, nameof(ContinueListeningItem.SubtitleText))
+                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
+
+                var bar = new ProgressBar { HeightRequest = 4 }
+                    .Bind(ProgressBar.ProgressProperty, nameof(ContinueListeningItem.ProgressRatio))
+                    .AppThemeBinding(ProgressBar.ProgressColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
+
+                var card = new Border
+                {
+                    StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassCardRadius },
+                    WidthRequest = 264,
+                    Padding = new Thickness(10),
+                    Content = new Grid
+                    {
+                        ColumnDefinitions = Columns.Define(Auto, Star),
+                        ColumnSpacing = 10,
+                        Children =
+                        {
+                            cover.Column(0),
+                            new VerticalStackLayout
+                            {
+                                Spacing = 4,
+                                VerticalOptions = LayoutOptions.Center,
+                                Children = { title, subtitle, bar }
+                            }.Column(1)
+                        }
+                    }
+                }.Glass();
+
+                var tap = new TapGestureRecognizer();
+                tap.SetBinding(TapGestureRecognizer.CommandProperty, new Binding(nameof(MainViewModel.ResumeWorkCommand), source: viewModel));
+                tap.SetBinding(TapGestureRecognizer.CommandParameterProperty, ".");
+                card.GestureRecognizers.Add(tap);
+                return card;
+            })
+        }
+        .Bind(CollectionView.ItemsSourceProperty, nameof(MainViewModel.ContinueListening));
+
+        return new VerticalStackLayout
+        {
+            Spacing = 6,
+            Margin = new Thickness(12, 0, 12, 10),
+            Children =
+            {
+                GlassTheme.SectionLabel("CONTINUE LISTENING"),
+                list
+            }
+        }
+        .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasContinueListening));
     }
 
     /// <summary>Exposed so the Ctrl+F shortcut can focus it.</summary>

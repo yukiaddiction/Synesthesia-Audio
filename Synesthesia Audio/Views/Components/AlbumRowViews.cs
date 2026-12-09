@@ -135,14 +135,23 @@ public static class AlbumRowViews
             Converter = FolderPathMatchConverter.Instance
         });
 
+        var addButton = GlassTheme.IconButton("+", AppFontSizes.ButtonMedium, 30)
+            .Invoke(b =>
+            {
+                b.SetBinding(Button.CommandProperty, new Binding(nameof(AlbumViewModel.AddTrackToPlaylistCommand), source: playCommand));
+                b.SetBinding(Button.CommandParameterProperty, new Binding(nameof(AlbumRow.Track)));
+                ToolTipProperties.SetText(b, "Add scene to playlist");
+                SemanticProperties.SetDescription(b, "Add scene to playlist");
+            });
+
         var playGlyph = new Label { Text = "\u25B7", FontSize = AppFontSizes.ButtonLarge, VerticalOptions = LayoutOptions.Center }
             .AppThemeBinding(Label.TextColorProperty, AppColors.TextTertiaryLight, AppColors.TextSecondaryDark);
 
         var row = new Grid
         {
             Padding = new Thickness(10, 9),
-            ColumnDefinitions = Columns.Define(Auto, Star, Auto, Auto),
-            ColumnSpacing = 12,
+            ColumnDefinitions = Columns.Define(Auto, Star, Auto, Auto, Auto),
+            ColumnSpacing = 10,
             Children =
             {
                 numberBadge.Column(0),
@@ -153,11 +162,12 @@ public static class AlbumRowViews
                     Children = { titleLabel, translatedLabel }
                 }.Column(1),
                 nowBadge.Column(2),
-                playGlyph.Column(3)
+                addButton.Column(3),
+                playGlyph.Column(4)
             }
         };
 
-        Grid.SetColumnSpan(playingIndicator, 4);
+        Grid.SetColumnSpan(playingIndicator, 5);
         row.Children.Add(playingIndicator);
 
         row.BindingContextChanged += (_, _) => row.Opacity = 1;

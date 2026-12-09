@@ -9,7 +9,7 @@ public static class CoverUrlPolicy
     /// <summary>A DLsite cover is tens of kilobytes; this is a generous ceiling.</summary>
     public const long MaxCoverBytes = 10 * 1024 * 1024;
 
-    private static readonly string[] AllowedDomains = { "dlsite.com", "dlsite.jp", "format.co.jp" };
+    private static readonly string[] AllowedDomains = { "dlsite.com", "dlsite.jp", "format.co.jp", "booth.pximg.net", "booth.pm" };
 
     public static bool IsAllowed(string? url)
     {

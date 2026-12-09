@@ -64,6 +64,7 @@ public sealed class WorkFolderResolverTests
     public void A_product_id_folder_inside_a_circle_folder_is_the_work()
     {
         Assert.Equal("/music/Circle/RJ01234567", Cloud("/music/Circle/RJ01234567/mp3/01.mp3"));
+        Assert.Equal("/music/Booth/BOOTH_5432109 Voice Pack", Cloud("/music/Booth/BOOTH_5432109 Voice Pack/WAV/01.wav"));
     }
 
     [Theory]

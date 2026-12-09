@@ -12,6 +12,7 @@ namespace Synesthesia_Audio.Services;
 public partial class ScanFolderService : IDisposable
 {
     private readonly DLsiteService _dlsiteService;
+    private readonly BoothService _boothService;
     private readonly LibraryCacheService _cacheService;
     private readonly SettingsService _settingsService;
     private readonly ScanStateService _scanStateService;
@@ -26,9 +27,10 @@ public partial class ScanFolderService : IDisposable
         matchTimeoutMilliseconds: 200)]
     private static partial Regex RjCodePattern();
 
-    public ScanFolderService(DLsiteService dlsiteService, LibraryCacheService cacheService, SettingsService settingsService, ScanStateService scanStateService, Services.Cloud.ICloudProvider cloudProvider, IHttpClientFactory httpClientFactory, CoverThumbnailer thumbnailer, ILogger<ScanFolderService> logger)
+    public ScanFolderService(DLsiteService dlsiteService, BoothService boothService, LibraryCacheService cacheService, SettingsService settingsService, ScanStateService scanStateService, Services.Cloud.ICloudProvider cloudProvider, IHttpClientFactory httpClientFactory, CoverThumbnailer thumbnailer, ILogger<ScanFolderService> logger)
     {
         _dlsiteService = dlsiteService;
+        _boothService = boothService;
         _cacheService = cacheService;
         _settingsService = settingsService;
         _scanStateService = scanStateService;
@@ -68,6 +70,96 @@ public partial class ScanFolderService : IDisposable
         }
 
         return (meta.Title, meta.TranslatedTitle, meta.Circle, meta.VA, meta.AgeRating, meta.Genre, coverPath);
+    }
+
+    public async Task<(string? Title, string? Circle, string? AgeRating, string? Genre, string? CoverImagePath, string? CoverUrl, string? SourceUrl)>
+        FetchBoothMetadataAsync(string itemId, string folderPath)
+    {
+        var meta = await _boothService.GetWorkMetadataAsync(itemId).ConfigureAwait(false);
+        if (meta == null || !meta.TitleFound)
+            return (null, null, null, null, null, null, null);
+
+        string? coverPath = null;
+        if (!string.IsNullOrEmpty(meta.CoverUrl))
+        {
+            var productId = BoothParser.ToProductId(itemId);
+            var localCoverPath = GetLocalCoverCachePath(folderPath, productId);
+            if (await TryDownloadCoverAsync(meta.CoverUrl, localCoverPath).ConfigureAwait(false))
+                coverPath = localCoverPath;
+            else if (CoverUrlPolicy.IsAllowed(meta.CoverUrl))
+                coverPath = meta.CoverUrl;
+        }
+
+        if (string.IsNullOrEmpty(coverPath) && !string.IsNullOrEmpty(folderPath) && !StorageTypes.IsWebDav(_settingsService.CurrentSettings.StorageType))
+        {
+            try { coverPath = CoverResolver.ChooseBestLocal(folderPath); }
+            catch (Exception ex) { _logger.LogDebug(ex, "Local cover fallback failed"); }
+        }
+
+        return (meta.Title, meta.ShopName, meta.AgeRating, meta.Genre, coverPath, meta.CoverUrl, meta.SourceUrl);
+    }
+
+    private async Task<SidecarMetadata?> TryLoadSidecarAsync(string workPath, bool isCloud)
+    {
+        try
+        {
+            if (isCloud)
+            {
+                var remote = workPath.Replace('\\', '/').TrimEnd('/') + "/" + SidecarMetadata.PrimaryFileName;
+                if (!await _cloudProvider.FileExistsAsync(remote).ConfigureAwait(false))
+                    return null;
+
+                using var stream = await _cloudProvider.GetFileStreamAsync(remote).ConfigureAwait(false);
+                using var ms = new MemoryStream();
+                var buffer = new byte[8192];
+                int read;
+                while ((read = await stream.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+                {
+                    if (ms.Length + read > SidecarMetadata.MaxSidecarBytes) return null;
+                    ms.Write(buffer, 0, read);
+                }
+                return SidecarMetadata.TryParse(System.Text.Encoding.UTF8.GetString(ms.ToArray()));
+            }
+
+            foreach (var name in new[] { SidecarMetadata.PrimaryFileName, SidecarMetadata.FallbackFileName })
+            {
+                var candidate = Path.Combine(workPath, name);
+                if (!File.Exists(candidate)) continue;
+                var info = new FileInfo(candidate);
+                if (info.Length == 0 || info.Length > SidecarMetadata.MaxSidecarBytes) continue;
+                var json = await File.ReadAllTextAsync(candidate).ConfigureAwait(false);
+                var parsed = SidecarMetadata.TryParse(json);
+                if (parsed != null) return parsed;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Reading sidecar metadata failed for {Path}", LogRedactor.FileName(workPath));
+        }
+
+        return null;
+    }
+
+    private static void ApplySidecar(WorkMetadata work, SidecarMetadata sidecar, string workPath, bool isCloud)
+    {
+        if (!string.IsNullOrWhiteSpace(sidecar.Title)) work.Title = sidecar.Title.Trim();
+        if (!string.IsNullOrWhiteSpace(sidecar.TranslatedTitle)) work.TranslatedTitle = sidecar.TranslatedTitle.Trim();
+        if (!string.IsNullOrWhiteSpace(sidecar.Circle)) work.Circle = sidecar.Circle.Trim();
+        if (!string.IsNullOrWhiteSpace(sidecar.VA)) work.VA = sidecar.VA.Trim();
+        if (!string.IsNullOrWhiteSpace(sidecar.Genre)) work.Genre = sidecar.Genre.Trim();
+        if (!string.IsNullOrWhiteSpace(sidecar.AgeRating)) work.AgeRating = sidecar.AgeRating;
+        if (!string.IsNullOrWhiteSpace(sidecar.SourceType)) work.SourceType = sidecar.SourceType;
+        if (!string.IsNullOrWhiteSpace(sidecar.ProductId)) work.ProductId = sidecar.ProductId.Trim();
+        if (!string.IsNullOrWhiteSpace(sidecar.SourceUrl)) work.SourceUrl = sidecar.SourceUrl.Trim();
+        if (!string.IsNullOrWhiteSpace(sidecar.Series)) work.Series = sidecar.Series.Trim();
+        if (!string.IsNullOrWhiteSpace(sidecar.ReleaseDate)) work.ReleaseDate = sidecar.ReleaseDate.Trim();
+
+        if (!isCloud && !string.IsNullOrWhiteSpace(sidecar.CoverFile))
+        {
+            var localCover = Path.Combine(workPath, sidecar.CoverFile.Trim());
+            if (File.Exists(localCover))
+                work.CoverImagePath = localCover;
+        }
     }
 
     /// <summary>Quick top-level check for folders not yet in the cache, without a full rescan.</summary>
@@ -182,6 +274,7 @@ public partial class ScanFolderService : IDisposable
 
             var match = RjCodePattern().Match(folderName);
             string? rjCode = match.Success ? match.Groups[1].Value.ToUpper() : null;
+            string? boothId = rjCode == null ? BoothParser.ExtractItemId(folderName) : null;
 
             var work = new WorkMetadata
             {
@@ -190,24 +283,24 @@ public partial class ScanFolderService : IDisposable
                 AgeRating = AgeRatings.Unknown
             };
 
-            if (rjCode != null)
+            var sidecar = await TryLoadSidecarAsync(workPath, isCloud).ConfigureAwait(false);
+            if (sidecar != null)
+            {
+                ApplySidecar(work, sidecar, workPath, isCloud);
+                if (string.IsNullOrEmpty(work.CoverImagePath))
+                    await FindCoverImageFallbackAsync(work, workPath, isCloud, work.ProductId).ConfigureAwait(false);
+            }
+            else if (rjCode != null)
             {
                 var cachedByRj = _cacheService.GetWorkByProductId(rjCode);
                 if (cachedByRj != null && !IsStaleCachedWork(cachedByRj))
                 {
-                    work.Title = cachedByRj.Title;
-                    work.TranslatedTitle = cachedByRj.TranslatedTitle;
-                    work.CoverImagePath = cachedByRj.CoverImagePath;
-                    work.CoverUrl = cachedByRj.CoverUrl;
-                    work.Circle = cachedByRj.Circle;
-                    work.VA = cachedByRj.VA;
-                    work.AgeRating = cachedByRj.AgeRating;
-                    work.ProductId = cachedByRj.ProductId;
-                    work.Genre = cachedByRj.Genre;
+                    CopyCachedMetadata(work, cachedByRj);
                 }
                 else
                 {
                     work.ProductId = rjCode;
+                    work.SourceType = WorkSources.DLsite;
                     var meta = await FetchDlsiteMetadataAsync(rjCode, workPath).ConfigureAwait(false);
 
                     work.Title = !string.IsNullOrEmpty(meta.Title) ? meta.Title : folderName;
@@ -221,6 +314,34 @@ public partial class ScanFolderService : IDisposable
                     // Retry a failed fetch later instead of freezing the folder name into the cache.
                     work.NeedsMetadataRefresh = string.IsNullOrEmpty(meta.Title);
                 }
+            }
+            else if (boothId != null)
+            {
+                var boothProductId = BoothParser.ToProductId(boothId);
+                work.ProductId = boothProductId;
+                work.SourceType = WorkSources.Booth;
+                var cachedByBooth = _cacheService.GetWorkByProductId(boothProductId);
+                if (cachedByBooth != null && !IsStaleCachedWork(cachedByBooth))
+                {
+                    CopyCachedMetadata(work, cachedByBooth);
+                }
+                else
+                {
+                    var meta = await FetchBoothMetadataAsync(boothId, workPath).ConfigureAwait(false);
+                    work.Title = !string.IsNullOrEmpty(meta.Title) ? meta.Title : folderName;
+                    work.Circle = meta.Circle ?? string.Empty;
+                    work.AgeRating = meta.AgeRating ?? AgeRatings.Unknown;
+                    work.Genre = meta.Genre ?? string.Empty;
+                    work.CoverImagePath = meta.CoverImagePath ?? string.Empty;
+                    work.CoverUrl = meta.CoverUrl ?? string.Empty;
+                    work.SourceUrl = meta.SourceUrl ?? string.Empty;
+                    work.NeedsMetadataRefresh = string.IsNullOrEmpty(meta.Title);
+                }
+            }
+            else
+            {
+                work.SourceType = WorkSources.Local;
+                await FindCoverImageFallbackAsync(work, workPath, isCloud, string.Empty).ConfigureAwait(false);
             }
 
             foreach (var subAlbum in BuildSubAlbums(group, workPath, isCloud, cachedWork: null, previous: null))
@@ -347,7 +468,7 @@ public partial class ScanFolderService : IDisposable
         // track loop reads them.
         var previousTranslations = SnapshotCachedTranslations();
 
-        var pendingWorks = new List<(WorkMetadata Work, string WorkPath, string? RjCode, List<string> Files)>();
+        var pendingWorks = new List<(WorkMetadata Work, string WorkPath, string? RjCode, string? BoothId, List<string> Files)>();
         var readyWorks = new List<(WorkMetadata Work, List<string> Files)>();
         int failedMetadata = 0;
 
@@ -372,6 +493,7 @@ public partial class ScanFolderService : IDisposable
             }
 
             var match = RjCodePattern().Match(folderName);
+            var boothId = match.Success ? null : BoothParser.ExtractItemId(folderName);
 
             var work = new WorkMetadata
             {
@@ -395,35 +517,56 @@ public partial class ScanFolderService : IDisposable
                 if (cachedByRj != null && !IsStaleCachedWork(cachedByRj))
                     cachedWork = cachedByRj;
             }
+            else if (cachedWork == null && boothId != null)
+            {
+                var cachedByBooth = _cacheService.GetWorkByProductId(BoothParser.ToProductId(boothId));
+                if (cachedByBooth != null && !IsStaleCachedWork(cachedByBooth))
+                    cachedWork = cachedByBooth;
+            }
 
             if (cachedWork != null)
             {
-                work.Title = cachedWork.Title;
-                work.TranslatedTitle = cachedWork.TranslatedTitle;
-                work.CoverImagePath = cachedWork.CoverImagePath;
-                work.CoverUrl = cachedWork.CoverUrl;
-                work.Circle = cachedWork.Circle;
-                work.VA = cachedWork.VA;
-                work.AgeRating = cachedWork.AgeRating;
-                work.ProductId = cachedWork.ProductId;
-                work.Genre = cachedWork.Genre;
+                CopyCachedMetadata(work, cachedWork);
                 readyWorks.Add((work, files));
-            }
-            else if (match.Success)
-            {
-                rjCode ??= match.Groups[1].Value.ToUpper();
-                work.ProductId = rjCode;
-                pendingWorks.Add((work, workPath, rjCode, files));
             }
             else
             {
-                _logger.LogInformation("Work has no RJ code and cannot be scraped: {Folder}", folderName);
-                await FindCoverImageFallbackAsync(work, workPath, isCloud, string.Empty);
-                readyWorks.Add((work, files));
+                var sidecar = await TryLoadSidecarAsync(workPath, isCloud).ConfigureAwait(false);
+                if (sidecar != null && !string.IsNullOrWhiteSpace(sidecar.Title))
+                {
+                    ApplySidecar(work, sidecar, workPath, isCloud);
+                    if (string.IsNullOrEmpty(work.CoverImagePath))
+                        await FindCoverImageFallbackAsync(work, workPath, isCloud, work.ProductId);
+                    readyWorks.Add((work, files));
+                }
+                else if (match.Success)
+                {
+                    rjCode ??= match.Groups[1].Value.ToUpper();
+                    work.ProductId = rjCode;
+                    work.SourceType = WorkSources.DLsite;
+                    if (sidecar != null) ApplySidecar(work, sidecar, workPath, isCloud);
+                    pendingWorks.Add((work, workPath, rjCode, null, files));
+                }
+                else if (boothId != null)
+                {
+                    work.ProductId = BoothParser.ToProductId(boothId);
+                    work.SourceType = WorkSources.Booth;
+                    if (sidecar != null) ApplySidecar(work, sidecar, workPath, isCloud);
+                    pendingWorks.Add((work, workPath, null, boothId, files));
+                }
+                else
+                {
+                    work.SourceType = WorkSources.Local;
+                    if (sidecar != null) ApplySidecar(work, sidecar, workPath, isCloud);
+                    _logger.LogInformation("Work has no DLsite/Booth code — using local folder metadata: {Folder}", folderName);
+                    if (string.IsNullOrEmpty(work.CoverImagePath))
+                        await FindCoverImageFallbackAsync(work, workPath, isCloud, string.Empty);
+                    readyWorks.Add((work, files));
+                }
             }
         }
         Report(0.15, $"Fetching metadata — 0/{pendingWorks.Count}");
-        _logger.LogInformation("Fetching DLsite metadata for {Count} works", pendingWorks.Count);
+        _logger.LogInformation("Fetching store metadata for {Count} works", pendingWorks.Count);
 
         if (pendingWorks.Count > 0)
         {
@@ -437,50 +580,70 @@ public partial class ScanFolderService : IDisposable
                 try
                 {
                     if (cancellationToken.IsCancellationRequested) return;
-                    var (work, workPath, rjCode, _) = pw;
+                    var (work, workPath, rjCode, boothId, _) = pw;
 
                     try
                     {
                         // Assume failure until a title comes back, so an outage is retried next scan.
                         work.NeedsMetadataRefresh = true;
-                        var meta = await _dlsiteService.GetWorkMetadataAsync(rjCode!);
-                        if (!string.IsNullOrEmpty(meta.Title))
+                        if (rjCode != null)
                         {
-                            work.Title = meta.Title;
-                            work.TranslatedTitle = meta.TranslatedTitle;
-                            work.Circle = meta.Circle;
-                            work.VA = meta.VA;
-                            work.AgeRating = meta.AgeRating;
-                            work.Genre = meta.Genre;
-                            work.NeedsMetadataRefresh = false;
-
-                            if (!string.IsNullOrEmpty(meta.CoverUrl))
+                            var meta = await _dlsiteService.GetWorkMetadataAsync(rjCode);
+                            if (!string.IsNullOrEmpty(meta.Title))
                             {
-                                // Kept so the cover can be re-downloaded without scraping again.
-                                work.CoverUrl = meta.CoverUrl;
+                                work.Title = meta.Title;
+                                work.TranslatedTitle = meta.TranslatedTitle;
+                                work.Circle = meta.Circle;
+                                work.VA = meta.VA;
+                                work.AgeRating = meta.AgeRating;
+                                work.Genre = meta.Genre;
+                                work.SourceType = WorkSources.DLsite;
+                                work.NeedsMetadataRefresh = false;
 
-                                var localCoverPath = GetLocalCoverCachePath(workPath, rjCode!);
-                                if (await TryDownloadCoverAsync(meta.CoverUrl, localCoverPath).ConfigureAwait(false))
+                                if (!string.IsNullOrEmpty(meta.CoverUrl))
                                 {
-                                    work.CoverImagePath = localCoverPath;
+                                    // Kept so the cover can be re-downloaded without scraping again.
+                                    work.CoverUrl = meta.CoverUrl;
+
+                                    var localCoverPath = GetLocalCoverCachePath(workPath, rjCode);
+                                    if (await TryDownloadCoverAsync(meta.CoverUrl, localCoverPath).ConfigureAwait(false))
+                                    {
+                                        work.CoverImagePath = localCoverPath;
+                                    }
+                                    else if (CoverUrlPolicy.IsAllowed(meta.CoverUrl))
+                                    {
+                                        work.CoverImagePath = meta.CoverUrl;
+                                    }
                                 }
-                                else if (CoverUrlPolicy.IsAllowed(meta.CoverUrl))
-                                {
-                                    work.CoverImagePath = meta.CoverUrl;
-                                }
+                            }
+                        }
+                        else if (boothId != null)
+                        {
+                            var meta = await FetchBoothMetadataAsync(boothId, workPath).ConfigureAwait(false);
+                            if (!string.IsNullOrEmpty(meta.Title))
+                            {
+                                work.Title = meta.Title;
+                                work.Circle = meta.Circle ?? string.Empty;
+                                work.AgeRating = meta.AgeRating ?? AgeRatings.Unknown;
+                                work.Genre = meta.Genre ?? string.Empty;
+                                work.CoverImagePath = meta.CoverImagePath ?? string.Empty;
+                                work.CoverUrl = meta.CoverUrl ?? string.Empty;
+                                work.SourceUrl = meta.SourceUrl ?? string.Empty;
+                                work.SourceType = WorkSources.Booth;
+                                work.NeedsMetadataRefresh = false;
                             }
                         }
 
                         if (string.IsNullOrEmpty(work.CoverImagePath))
                         {
-                            await FindCoverImageFallbackAsync(work, workPath, isCloud, rjCode!);
+                            await FindCoverImageFallbackAsync(work, workPath, isCloud, work.ProductId);
                         }
 
                         _cacheService.UpdateWork(work);
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogWarning(ex, "Metadata fetch failed for {RjCode}, keeping folder name", rjCode);
+                        _logger.LogWarning(ex, "Metadata fetch failed for {ProductId}, keeping folder name", work.ProductId);
                     }
 
                     if (work.NeedsMetadataRefresh)
@@ -780,6 +943,23 @@ public partial class ScanFolderService : IDisposable
         }
 
         return snapshot;
+    }
+
+    private static void CopyCachedMetadata(WorkMetadata target, WorkMetadata source)
+    {
+        target.Title = source.Title;
+        target.TranslatedTitle = source.TranslatedTitle;
+        target.CoverImagePath = source.CoverImagePath;
+        target.CoverUrl = source.CoverUrl;
+        target.Circle = source.Circle;
+        target.VA = source.VA;
+        target.AgeRating = source.AgeRating;
+        target.ProductId = source.ProductId;
+        target.Genre = source.Genre;
+        target.SourceType = source.SourceType;
+        target.SourceUrl = source.SourceUrl;
+        target.Series = source.Series;
+        target.ReleaseDate = source.ReleaseDate;
     }
 
     private static string GetCloudFileName(string path) => WorkGrouper.GetRemoteFileName(path);

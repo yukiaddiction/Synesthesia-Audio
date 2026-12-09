@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
+using Synesthesia_Audio.Core;
 using Synesthesia_Audio.Models;
 using Synesthesia_Audio.Services;
 using Synesthesia_Audio.Views;
@@ -15,11 +16,22 @@ public partial class AlbumViewModel : BaseViewModel
     private readonly LibraryCacheService _cacheService;
     private readonly MainViewModel _mainViewModel;
     private readonly DLsiteService _dlsiteService;
+    private readonly ScanFolderService _scanFolderService;
+    private readonly SettingsService _settingsService;
+    private readonly WorkProgressService _workProgressService;
+    private readonly PlaylistService _playlistService;
     private readonly ITranslationService _translationService;
     private readonly ILogger<AlbumViewModel> _logger;
     private readonly ILoggerFactory _loggerFactory;
     private readonly IDialogService _dialog;
     private readonly INavigationService _navigation;
+
+    private VariantPlan _variantPlan = new(Array.Empty<SectionVariantInfo>(), Array.Empty<string>(), Array.Empty<string>(), null, null);
+    private string? _selectedFormat;
+    private string? _selectedEdition;
+    private bool _showAllFolders;
+
+    public event EventHandler? VariantSelectionChanged;
 
     private WorkMetadata? _album;
     public WorkMetadata? Album
@@ -30,11 +42,66 @@ public partial class AlbumViewModel : BaseViewModel
             if (SetProperty(ref _album, value))
             {
                 IsCoverRevealed = false;
-                OnPropertyChanged(nameof(GenreTags));
-                OnPropertyChanged(nameof(SceneCountText));
-                OnPropertyChanged(nameof(IsCoverMaskedByPolicy));
+                InitializeVariants();
+                NotifyAlbumDerivedProperties();
             }
         }
+    }
+
+    public VariantPlan VariantPlan => _variantPlan;
+    public bool HasMultipleVariants => _variantPlan.HasMultipleVariants;
+    public string? SelectedFormat => _selectedFormat;
+    public string? SelectedEdition => _selectedEdition;
+    public bool ShowAllFolders => _showAllFolders;
+
+    public void SelectFormat(string format)
+    {
+        _showAllFolders = false;
+        _selectedFormat = format;
+        OnVariantUpdated();
+    }
+
+    public void SelectEdition(string edition)
+    {
+        _showAllFolders = false;
+        _selectedEdition = edition;
+        OnVariantUpdated();
+    }
+
+    public void ToggleShowAllFolders()
+    {
+        _showAllFolders = !_showAllFolders;
+        OnVariantUpdated();
+    }
+
+    private void InitializeVariants()
+    {
+        var titles = _album?.SubAlbums?.Select(sa => sa.Title).ToList() ?? new List<string>();
+        _variantPlan = VariantClassifier.Build(titles);
+        _selectedFormat = _variantPlan.DefaultFormat;
+        _selectedEdition = _variantPlan.DefaultEdition;
+        _showAllFolders = false;
+    }
+
+    private void OnVariantUpdated()
+    {
+        OnPropertyChanged(nameof(SceneCountText));
+        OnPropertyChanged(nameof(SelectedFormat));
+        OnPropertyChanged(nameof(SelectedEdition));
+        OnPropertyChanged(nameof(ShowAllFolders));
+        VariantSelectionChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public IReadOnlyList<SubAlbum> GetVisibleSubAlbums()
+    {
+        if (Album?.SubAlbums == null) return Array.Empty<SubAlbum>();
+        if (!HasMultipleVariants || _showAllFolders) return Album.SubAlbums;
+
+        var allowed = new HashSet<string>(
+            _variantPlan.SelectSections(_selectedFormat, _selectedEdition, _showAllFolders),
+            StringComparer.OrdinalIgnoreCase);
+
+        return Album.SubAlbums.Where(sa => allowed.Contains(sa.Title)).ToList();
     }
 
     [ObservableProperty]
@@ -48,18 +115,47 @@ public partial class AlbumViewModel : BaseViewModel
     [RelayCommand]
     private void ToggleRevealCover() => IsCoverRevealed = !IsCoverRevealed;
 
+    public WorkPlaybackProgress? CurrentProgress =>
+        Album != null ? _workProgressService.GetProgress(Album.FolderPath) : null;
+
+    public bool HasResumePoint => CurrentProgress?.HasResumePoint == true;
+
+    public string PrimaryPlayButtonText
+    {
+        get
+        {
+            var progress = CurrentProgress;
+            if (progress?.HasResumePoint == true)
+            {
+                var pos = TimeSpan.FromSeconds(progress.PositionSeconds);
+                var timeText = pos.TotalHours >= 1
+                    ? $"{(int)pos.TotalHours}:{pos.Minutes:D2}:{pos.Seconds:D2}"
+                    : pos.ToString(@"mm\:ss");
+                return $"\u25B7  Resume \u00B7 {timeText}";
+            }
+            return "\u25B7  Play all scenes";
+        }
+    }
+
+    public string PlayStatusText => _workProgressService.GetStatus(Album?.FolderPath) switch
+    {
+        WorkPlayStatus.Completed => "Completed",
+        WorkPlayStatus.InProgress => "In progress",
+        _ => "Unplayed"
+    };
+
     public List<string> GenreTags => Album?.Genre?
         .Split(new[] { ',', '/' }, StringSplitOptions.RemoveEmptyEntries)
         .Select(t => t.Trim())
         .Where(t => !string.IsNullOrEmpty(t))
         .ToList() ?? new();
 
-    /// <summary>Counts every folder's tracks, because a voice drama's "chapters" can sit in sub-folders.</summary>
+    /// <summary>Counts visible variant tracks, because a voice drama's "chapters" can sit in sub-folders.</summary>
     public string SceneCountText
     {
         get
         {
-            var count = Album?.SubAlbums?.Sum(sub => sub.Tracks.Count) ?? 0;
+            var count = GetVisibleSubAlbums().Sum(sub => sub.Tracks.Count);
             return count switch
             {
                 0 => string.Empty,
@@ -69,27 +165,71 @@ public partial class AlbumViewModel : BaseViewModel
         }
     }
 
-    public AlbumViewModel(AudioService audioService, DiscreetModeService discreetMode, LibraryCacheService cacheService, MainViewModel mainViewModel, DLsiteService dlsiteService, ITranslationService translationService, IDialogService dialogService, INavigationService navigationService, ILoggerFactory loggerFactory)
+    public AlbumViewModel(
+        AudioService audioService,
+        DiscreetModeService discreetMode,
+        LibraryCacheService cacheService,
+        MainViewModel mainViewModel,
+        DLsiteService dlsiteService,
+        ScanFolderService scanFolderService,
+        SettingsService settingsService,
+        WorkProgressService workProgressService,
+        PlaylistService playlistService,
+        ITranslationService translationService,
+        IDialogService dialogService,
+        INavigationService navigationService,
+        ILoggerFactory loggerFactory)
     {
         AudioService = audioService;
         DiscreetMode = discreetMode;
         _cacheService = cacheService;
         _mainViewModel = mainViewModel;
         _dlsiteService = dlsiteService;
+        _scanFolderService = scanFolderService;
+        _settingsService = settingsService;
+        _workProgressService = workProgressService;
+        _playlistService = playlistService;
         _translationService = translationService;
         _dialog = dialogService;
         _navigation = navigationService;
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<AlbumViewModel>();
+
         _discreetChangedHandler = (_, _) => MainThread.BeginInvokeOnMainThread(() => OnPropertyChanged(nameof(IsCoverMaskedByPolicy)));
+        _progressChangedHandler = (_, workPath) =>
+        {
+            if (Album != null && string.Equals(ScanListing.NormalizePath(workPath), ScanListing.NormalizePath(Album.FolderPath), StringComparison.OrdinalIgnoreCase))
+                MainThread.BeginInvokeOnMainThread(NotifyProgressProperties);
+        };
+
         DiscreetMode.DiscreetStateChanged += _discreetChangedHandler;
+        _workProgressService.ProgressChanged += _progressChangedHandler;
     }
 
     private readonly EventHandler _discreetChangedHandler;
+    private readonly EventHandler<string> _progressChangedHandler;
 
     public void Cleanup()
     {
         DiscreetMode.DiscreetStateChanged -= _discreetChangedHandler;
+        _workProgressService.ProgressChanged -= _progressChangedHandler;
+    }
+
+    private void NotifyAlbumDerivedProperties()
+    {
+        OnPropertyChanged(nameof(GenreTags));
+        OnPropertyChanged(nameof(SceneCountText));
+        OnPropertyChanged(nameof(IsCoverMaskedByPolicy));
+        OnPropertyChanged(nameof(HasMultipleVariants));
+        NotifyProgressProperties();
+    }
+
+    private void NotifyProgressProperties()
+    {
+        OnPropertyChanged(nameof(CurrentProgress));
+        OnPropertyChanged(nameof(HasResumePoint));
+        OnPropertyChanged(nameof(PrimaryPlayButtonText));
+        OnPropertyChanged(nameof(PlayStatusText));
     }
 
     private CancellationTokenSource? _translateCts;
@@ -153,14 +293,51 @@ public partial class AlbumViewModel : BaseViewModel
     {
         if (Album == null) return;
 
-        var editPage = new EditWorkPage(Album, _cacheService, () =>
-        {
-            _mainViewModel.RefreshFromCache();
-            OnPropertyChanged(nameof(Album));
-            OnPropertyChanged(nameof(GenreTags));
-        }, _loggerFactory.CreateLogger<EditWorkPage>());
+        var editPage = new EditWorkPage(
+            Album,
+            _cacheService,
+            _scanFolderService,
+            _settingsService,
+            () =>
+            {
+                _mainViewModel.RefreshFromCache();
+                OnPropertyChanged(nameof(Album));
+                NotifyAlbumDerivedProperties();
+            },
+            _loggerFactory.CreateLogger<EditWorkPage>());
 
         await _navigation.PushModalAsync(editPage);
+    }
+
+    [RelayCommand]
+    private void CyclePlayStatus()
+    {
+        if (Album == null) return;
+        var next = _workProgressService.GetStatus(Album.FolderPath) switch
+        {
+            WorkPlayStatus.Unplayed => WorkPlayStatus.InProgress,
+            WorkPlayStatus.InProgress => WorkPlayStatus.Completed,
+            _ => WorkPlayStatus.Unplayed
+        };
+        _workProgressService.SetStatus(Album.FolderPath, next);
+        NotifyProgressProperties();
+    }
+
+    private List<Track> PrepareQueueTracks(bool includeAllSubAlbums = false)
+    {
+        if (Album?.SubAlbums == null) return new List<Track>();
+        var sections = includeAllSubAlbums ? (IEnumerable<SubAlbum>)Album.SubAlbums : GetVisibleSubAlbums();
+        var allTracks = sections.SelectMany(sa => sa.Tracks).ToList();
+
+        foreach (var t in allTracks)
+        {
+            t.CoverImagePath = Album.CoverImagePath;
+            t.VoiceActors = Album.VA;
+            t.IsNsfw = Album.IsNsfw;
+            t.WorkFolderPath = Album.FolderPath;
+        }
+
+        return allTracks;
     }
 
     [RelayCommand]
@@ -168,27 +345,96 @@ public partial class AlbumViewModel : BaseViewModel
     {
         if (track == null || Album?.SubAlbums == null) return;
 
-        var allTracks = Album.SubAlbums.SelectMany(sa => sa.Tracks).ToList();
-
-        // The Android lock-screen notification reads metadata from the playing track, so copy album-level info onto each.
-        foreach (var t in allTracks)
-        {
-            t.CoverImagePath = Album.CoverImagePath;
-            t.VoiceActors = Album.VA;
-            t.IsNsfw = Album.IsNsfw;
-        }
+        var queue = PrepareQueueTracks();
+        if (!queue.Contains(track))
+            queue = PrepareQueueTracks(includeAllSubAlbums: true);
 
         AudioService.SetCurrentAlbumFolderPath(Album.FolderPath);
-        AudioService.PlayTrack(track, allTracks);
+        AudioService.PlayTrack(track, queue);
+    }
+
+    /// <summary>Resumes from the last saved scene/timestamp if available, otherwise starts at the first scene.</summary>
+    [RelayCommand]
+    private void PlayPrimary()
+    {
+        if (Album == null) return;
+        var progress = CurrentProgress;
+        if (progress?.HasResumePoint == true)
+        {
+            var queue = PrepareQueueTracks();
+            var match = queue.FirstOrDefault(t => string.Equals(t.FilePath, progress.LastTrackFilePath, StringComparison.OrdinalIgnoreCase));
+            if (match == null)
+            {
+                queue = PrepareQueueTracks(includeAllSubAlbums: true);
+                match = queue.FirstOrDefault(t => string.Equals(t.FilePath, progress.LastTrackFilePath, StringComparison.OrdinalIgnoreCase));
+            }
+            if (match != null)
+            {
+                AudioService.SetCurrentAlbumFolderPath(Album.FolderPath);
+                AudioService.PlayTrackAtPosition(match, queue, progress.PositionSeconds);
+                return;
+            }
+        }
+
+        PlayAll();
     }
 
     /// <summary>Starts the work at its first scene, which is how a voice drama is normally listened to.</summary>
     [RelayCommand]
     private void PlayAll()
     {
-        var first = Album?.SubAlbums?.SelectMany(sa => sa.Tracks).FirstOrDefault();
-        if (first != null)
-            PlayTrack(first);
+        var queue = PrepareQueueTracks();
+        var first = queue.FirstOrDefault();
+        if (first != null && Album != null)
+        {
+            AudioService.SetCurrentAlbumFolderPath(Album.FolderPath);
+            AudioService.PlayTrack(first, queue);
+        }
+    }
+
+    [RelayCommand]
+    private async Task AddTrackToPlaylistAsync(Track? track)
+    {
+        if (track == null || Album == null) return;
+
+        await _playlistService.Loaded;
+        var playlists = _playlistService.GetAll();
+        const string createNewOption = "+ New playlist...";
+        var options = playlists.Select(p => p.Name).Append(createNewOption).ToArray();
+
+        var choice = await _dialog.ChooseAsync("Add scene to playlist", "Cancel", options);
+        if (string.IsNullOrEmpty(choice) || choice == "Cancel") return;
+
+        UserPlaylist? target;
+        if (choice == createNewOption)
+        {
+            var name = await _dialog.PromptAsync("New Playlist", "Enter a playlist name:", "Create", "Cancel", "e.g. Rainy Night Sleep");
+            if (string.IsNullOrWhiteSpace(name)) return;
+            target = _playlistService.CreatePlaylist(name);
+        }
+        else
+        {
+            target = playlists.FirstOrDefault(p => string.Equals(p.Name, choice, StringComparison.Ordinal));
+        }
+
+        if (target == null) return;
+
+        var item = new PlaylistTrackItem
+        {
+            WorkFolderPath = Album.FolderPath,
+            WorkTitle = !string.IsNullOrWhiteSpace(Album.TranslatedTitle) ? Album.TranslatedTitle : Album.Title,
+            TrackFilePath = track.FilePath,
+            Title = track.Title,
+            TranslatedTitle = track.TranslatedTitle,
+            VoiceActors = Album.VA,
+            CoverImagePath = Album.CoverImagePath,
+            IsNsfw = Album.IsNsfw
+        };
+
+        if (_playlistService.AddTrack(target.Id, item))
+        {
+            await _dialog.AlertAsync("Added to Playlist", $"Added \"{item.DisplayTitle}\" to \"{target.Name}\".", "OK");
+        }
     }
 
     [RelayCommand]

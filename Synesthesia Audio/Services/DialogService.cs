@@ -101,4 +101,34 @@ public sealed class DialogService : IDialogService
             _dialogGate.Release();
         }
     }
+
+    public async Task<string?> PromptAsync(string title, string message, string accept = "OK", string cancel = "Cancel", string? placeholder = null, string? initialValue = null)
+    {
+        await _dialogGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            return await MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                if (Shell.Current is not { } shell)
+                {
+                    _logger.LogInformation("Prompt without a window, cancelled ({Title})", title);
+                    return null;
+                }
+
+                try
+                {
+                    return await shell.DisplayPromptAsync(title, message, accept, cancel, placeholder, initialValue: initialValue ?? string.Empty);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Showing a prompt failed ({Title})", title);
+                    return null;
+                }
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            _dialogGate.Release();
+        }
+    }
 }

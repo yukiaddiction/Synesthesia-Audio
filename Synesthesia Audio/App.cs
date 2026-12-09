@@ -20,6 +20,8 @@ public class App : Application
     private readonly TagMappingService _tagMappingService;
     private readonly LibraryCacheService _cacheService;
     private readonly ScanStateService _scanStateService;
+    private readonly WorkProgressService _workProgressService;
+    private readonly PlaylistService _playlistService;
     private readonly DiscreetModeService _discreetMode;
     private readonly MainViewModel _mainViewModel;
     private readonly ILogger<App> _logger;
@@ -33,6 +35,8 @@ public class App : Application
         TagMappingService tagMappingService,
         LibraryCacheService cacheService,
         ScanStateService scanStateService,
+        WorkProgressService workProgressService,
+        PlaylistService playlistService,
         DiscreetModeService discreetMode,
         MainViewModel mainViewModel,
         ILogger<App> logger)
@@ -44,6 +48,8 @@ public class App : Application
         _tagMappingService = tagMappingService;
         _cacheService = cacheService;
         _scanStateService = scanStateService;
+        _workProgressService = workProgressService;
+        _playlistService = playlistService;
         _discreetMode = discreetMode;
         _mainViewModel = mainViewModel;
         _logger = logger;
@@ -197,6 +203,8 @@ public class App : Application
     {
         _cacheService.FlushPendingSave();
         _scanStateService.FlushPendingSave();
+        _workProgressService.FlushPendingSave();
+        _playlistService.FlushPendingSave();
         try { _settingsService.FlushAsync().GetAwaiter().GetResult(); } catch (Exception ex) { _logger.LogDebug(ex, "Settings flush failed"); }
         try { _sessionService.FlushAsync().GetAwaiter().GetResult(); } catch (Exception ex) { _logger.LogDebug(ex, "Session flush failed"); }
         try { _tagMappingService.FlushAsync().GetAwaiter().GetResult(); } catch (Exception ex) { _logger.LogDebug(ex, "Tag mappings flush failed"); }
