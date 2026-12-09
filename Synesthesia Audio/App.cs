@@ -20,6 +20,7 @@ public class App : Application
     private readonly TagMappingService _tagMappingService;
     private readonly LibraryCacheService _cacheService;
     private readonly ScanStateService _scanStateService;
+    private readonly DiscreetModeService _discreetMode;
     private readonly MainViewModel _mainViewModel;
     private readonly ILogger<App> _logger;
     private bool _sessionRestoreStarted;
@@ -32,6 +33,7 @@ public class App : Application
         TagMappingService tagMappingService,
         LibraryCacheService cacheService,
         ScanStateService scanStateService,
+        DiscreetModeService discreetMode,
         MainViewModel mainViewModel,
         ILogger<App> logger)
     {
@@ -42,6 +44,7 @@ public class App : Application
         _tagMappingService = tagMappingService;
         _cacheService = cacheService;
         _scanStateService = scanStateService;
+        _discreetMode = discreetMode;
         _mainViewModel = mainViewModel;
         _logger = logger;
         UserAppTheme = settingsService.CurrentSettings.IsDarkMode ? AppTheme.Dark : AppTheme.Light;
@@ -130,6 +133,7 @@ public class App : Application
         {
             try
             {
+                _discreetMode.LockR18();
                 SaveWindowBounds(window);
                 FlushStoresOnShutdown();
             }

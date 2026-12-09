@@ -144,6 +144,14 @@ public class FloatingPlayerBar : Border
                     var work = cache?.GetWork(folderPath);
                     if (work != null)
                     {
+                        if (work.IsNsfw)
+                        {
+                            var discreet = IPlatformApplication.Current?.Services?.GetService<DiscreetModeService>();
+                            if (discreet?.IsR18LockedNow == true &&
+                                !await discreet.EnsureR18UnlockedAsync("Authenticate to open this R-18 work"))
+                                return;
+                        }
+
                         // Avoid stacking a duplicate AlbumPage if already viewing this work.
                         if (Shell.Current?.CurrentPage is AlbumPage currentAlbum &&
                             currentAlbum.BindingContext is ViewModels.AlbumViewModel vm &&

@@ -46,7 +46,7 @@ public class AndroidAudioPlatformService : IAudioPlatformService
         }
     }
 
-    public void OnMediaOpened(string? trackTitle, string? artist, string albumFolderPath, long durationMs = 0, string? coverPath = null)
+    public void OnMediaOpened(string? trackTitle, string? artist, string albumFolderPath, long durationMs = 0, string? coverPath = null, bool isRedacted = false)
     {
         if (trackTitle == null) return;
 
@@ -55,14 +55,15 @@ public class AndroidAudioPlatformService : IAudioPlatformService
         // Ensure the session exists before starting the foreground service so the first track's notification binds MediaStyle immediately.
         Platforms.Android.AndroidMediaSession.EnsureSession();
         global::Android.Graphics.Bitmap? artwork = null;
-        if (!string.IsNullOrEmpty(coverPath) && File.Exists(coverPath))
+        if (!isRedacted && !string.IsNullOrEmpty(coverPath) && File.Exists(coverPath))
         {
             try { artwork = global::Android.Graphics.BitmapFactory.DecodeFile(coverPath); }
             catch (Exception ex) { _logger.LogDebug(ex, "Decoding initial MediaSession artwork failed"); }
         }
         Platforms.Android.MediaSessionHelper.UpdateMetadata(trackTitle, resolvedArtist, durationMs, artwork: artwork);
-        Platforms.Android.MediaPlaybackForegroundService.UpdateNotification();
-        Platforms.Android.MediaPlaybackForegroundService.StartPlaybackService(trackTitle, resolvedArtist, albumFolderPath);
+        if (!isRedacted)
+            Platforms.Android.MediaPlaybackForegroundService.UpdateNotification();
+        Platforms.Android.MediaPlaybackForegroundService.StartPlaybackService(trackTitle, resolvedArtist, albumFolderPath, isRedacted);
     }
 
     public void OnPlaybackStopped()

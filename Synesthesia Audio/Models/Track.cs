@@ -21,6 +21,9 @@ public partial class Track : ObservableObject
     public string VoiceActors { get; set; } = string.Empty;
 
     [JsonIgnore]
+    public bool IsNsfw { get; set; }
+
+    [JsonIgnore]
     [ObservableProperty]
     private TimeSpan _duration;
 }

@@ -27,6 +27,7 @@ public class MediaPlaybackForegroundService : Service
     private static string _lastTitle = "Synesthesia Audio";
     private static string _lastArtist = "Audio Player";
     private static string _lastAlbumFolderPath = string.Empty;
+    private static bool _lastIsRedacted;
 
     public override IBinder? OnBind(Intent? intent) => null;
 
@@ -65,6 +66,7 @@ public class MediaPlaybackForegroundService : Service
                     _lastTitle = intent.GetStringExtra("TrackTitle") ?? "Synesthesia Audio";
                     _lastArtist = intent.GetStringExtra("TrackArtist") ?? "Audio Player";
                     _lastAlbumFolderPath = intent.GetStringExtra("AlbumFolderPath") ?? string.Empty;
+                    _lastIsRedacted = intent.GetBooleanExtra("IsRedacted", false);
                 }
             }
 
@@ -169,28 +171,34 @@ public class MediaPlaybackForegroundService : Service
         var context = global::Android.App.Application.Context;
         var pendingIntent = AndroidNotificationHelper.BuildContentIntent(context, _lastAlbumFolderPath);
 
+        var audioService = IPlatformApplication.Current?.Services?.GetService<Synesthesia_Audio.Services.AudioService>();
+        var discreetMode = IPlatformApplication.Current?.Services?.GetService<Synesthesia_Audio.Services.DiscreetModeService>();
+        var isRedacted = _lastIsRedacted || (discreetMode?.ShouldRedactTrack(audioService?.CurrentTrack) ?? false);
+
         var builder = new NotificationCompat.Builder(this, CHANNEL_ID)
-            .SetContentTitle(_lastTitle)
-            .SetContentText(_lastArtist)
+            .SetContentTitle(isRedacted ? Synesthesia_Audio.Core.DiscreetPolicy.RedactedTitle : _lastTitle)
+            .SetContentText(isRedacted ? Synesthesia_Audio.Core.DiscreetPolicy.RedactedArtist : _lastArtist)
             .SetSmallIcon(Resource.Mipmap.appicon)
             .SetContentIntent(pendingIntent)
             .SetOngoing(isPlaying)
-            .SetVisibility(NotificationCompat.VisibilityPublic)
+            .SetVisibility(isRedacted ? NotificationCompat.VisibilitySecret : NotificationCompat.VisibilityPublic)
             .SetPriority(NotificationCompat.PriorityDefault);
 
-        try
+        if (!isRedacted)
         {
-            var audioService = IPlatformApplication.Current?.Services?.GetService<Synesthesia_Audio.Services.AudioService>();
-            var coverPath = audioService?.CurrentTrack?.CoverImagePath;
-            var bitmap = !string.IsNullOrEmpty(coverPath) ? LoadArtworkBitmap(coverPath) : null;
-            if (bitmap != null)
+            try
             {
-                builder.SetLargeIcon(bitmap);
+                var coverPath = audioService?.CurrentTrack?.CoverImagePath;
+                var bitmap = !string.IsNullOrEmpty(coverPath) ? LoadArtworkBitmap(coverPath) : null;
+                if (bitmap != null)
+                {
+                    builder.SetLargeIcon(bitmap);
+                }
             }
-        }
-        catch (System.Exception ex)
-        {
-            FileLog31288.Logger.LogWarning(ex, "Notification artwork load failed");
+            catch (System.Exception ex)
+            {
+                FileLog31288.Logger.LogWarning(ex, "Notification artwork load failed");
+            }
         }
 
         builder.AddAction(
@@ -286,7 +294,7 @@ public class MediaPlaybackForegroundService : Service
                 .LogDebug(ex, "ForegroundService: promote to foreground failed");
         }
     }
-    public static void StartPlaybackService(string title, string artist, string albumFolderPath = "")
+    public static void StartPlaybackService(string title, string artist, string albumFolderPath = "", bool isRedacted = false)
     {
         try
         {
@@ -295,6 +303,7 @@ public class MediaPlaybackForegroundService : Service
             intent.PutExtra("TrackTitle", title);
             intent.PutExtra("TrackArtist", artist);
             intent.PutExtra("AlbumFolderPath", albumFolderPath);
+            intent.PutExtra("IsRedacted", isRedacted);
             if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
             {
                 context.StartForegroundService(intent);
@@ -369,6 +378,9 @@ public class MediaPlaybackForegroundService : Service
         try
         {
             var audioService = IPlatformApplication.Current?.Services?.GetService<Synesthesia_Audio.Services.AudioService>();
+            var discreetMode = IPlatformApplication.Current?.Services?.GetService<Synesthesia_Audio.Services.DiscreetModeService>();
+            if (discreetMode?.ShouldRedactTrack(audioService?.CurrentTrack) == true) return;
+
             var coverPath = audioService?.CurrentTrack?.CoverImagePath;
             if (string.IsNullOrEmpty(coverPath)) return;
 

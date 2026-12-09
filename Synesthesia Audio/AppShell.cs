@@ -124,7 +124,7 @@ public class AppShell : Shell
             {
                 try
                 {
-                    _mainViewModel.SelectedFilter = MainViewModel.FilterAll;
+                    if (!await _mainViewModel.TrySelectFilterAsync(MainViewModel.FilterAll)) return;
                     FlyoutIsPresented = false;
                     await GoToAsync("//Library");
                     UpdateFlyoutSelection();
@@ -162,7 +162,7 @@ public class AppShell : Shell
             {
                 try
                 {
-                    _mainViewModel.SelectedFilter = "NSFW";
+                    if (!await _mainViewModel.TrySelectFilterAsync("NSFW")) return;
                     FlyoutIsPresented = false;
                     await GoToAsync("//Library");
                     UpdateFlyoutSelection();

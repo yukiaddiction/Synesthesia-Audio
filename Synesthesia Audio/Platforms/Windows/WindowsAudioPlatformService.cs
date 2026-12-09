@@ -44,7 +44,7 @@ public sealed class WindowsAudioPlatformService : IAudioPlatformService
         }
     }
 
-    public void OnMediaOpened(string? trackTitle, string? artist, string albumFolderPath, long durationMs = 0, string? coverPath = null)
+    public void OnMediaOpened(string? trackTitle, string? artist, string albumFolderPath, long durationMs = 0, string? coverPath = null, bool isRedacted = false)
     {
         var smtc = _smtc;
         if (smtc == null) return;
@@ -55,10 +55,9 @@ public sealed class WindowsAudioPlatformService : IAudioPlatformService
             updater.Type = MediaPlaybackType.Music;
             updater.MusicProperties.Title = trackTitle ?? "Synesthesia Audio";
             updater.MusicProperties.Artist = string.IsNullOrWhiteSpace(artist) ? AppConstants.DefaultArtist : artist;
-            if (!string.IsNullOrEmpty(coverPath) && File.Exists(coverPath))
-            {
-                updater.Thumbnail = Windows.Storage.Streams.RandomAccessStreamReference.CreateFromUri(new Uri(coverPath));
-            }
+            updater.Thumbnail = (!isRedacted && !string.IsNullOrEmpty(coverPath) && File.Exists(coverPath))
+                ? Windows.Storage.Streams.RandomAccessStreamReference.CreateFromUri(new Uri(coverPath))
+                : null;
             updater.Update();
         }
         catch (Exception ex)

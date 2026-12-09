@@ -148,3 +148,27 @@ public sealed class AgeRatingLabelConverter : IValueConverter
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         Binding.DoNothing;
 }
+
+/// <summary>
+/// Evaluates whether a cover should be hidden behind the Discreet Mode privacy shield.
+/// Bindings: [0] ShouldMaskNsfwCovers (bool), [1] ShouldMaskAllCovers (bool), [2] IsNsfw (bool), optional [3] IsRevealed (bool).
+/// </summary>
+public sealed class DiscreetCoverMaskConverter : IMultiValueConverter
+{
+    public static readonly DiscreetCoverMaskConverter Instance = new();
+
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (values.Length < 3) return false;
+        if (values.Length >= 4 && values[3] is bool revealed && revealed) return false;
+
+        var maskNsfw = values[0] is bool mn && mn;
+        var maskAll = values[1] is bool ma && ma;
+        var isNsfw = values[2] is bool nsfw && nsfw;
+
+        return maskAll || (maskNsfw && isNsfw);
+    }
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}

@@ -22,6 +22,8 @@ public partial class AudioService : ObservableObject, IDisposable
     private readonly Cloud.LocalHttpProxy _localHttpProxy;
     private readonly PlaybackSessionService _sessionService;
     private readonly IAudioPlatformService _platformService;
+    private readonly DiscreetModeService _discreetMode;
+    private readonly LibraryCacheService _cacheService;
     private readonly IDialogService _dialog;
     private readonly ILogger<AudioService> _logger;
     private DateTime _lastSessionSave = DateTime.MinValue;
@@ -40,18 +42,81 @@ public partial class AudioService : ObservableObject, IDisposable
         _durationObserved = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
 
-    public AudioService(SettingsService settingsService, Cloud.ICloudProvider cloudProvider, Cloud.LocalHttpProxy localHttpProxy, PlaybackSessionService sessionService, IAudioPlatformService platformService, IDialogService dialogService, ILogger<AudioService> logger)
+    public AudioService(SettingsService settingsService, Cloud.ICloudProvider cloudProvider, Cloud.LocalHttpProxy localHttpProxy, PlaybackSessionService sessionService, IAudioPlatformService platformService, DiscreetModeService discreetMode, LibraryCacheService cacheService, IDialogService dialogService, ILogger<AudioService> logger)
     {
         _settingsService = settingsService;
         _cloudProvider = cloudProvider;
         _localHttpProxy = localHttpProxy;
         _sessionService = sessionService;
         _platformService = platformService;
+        _discreetMode = discreetMode;
+        _cacheService = cacheService;
         _dialog = dialogService;
         _logger = logger;
 
+        _discreetMode.DiscreetStateChanged += OnDiscreetStateChanged;
+
         // The backing field, so startup doesn't re-persist the value it just read.
         _volume = Preferences.Get("PlayerVolume", 0.8d);
+    }
+
+    private void OnDiscreetStateChanged(object? sender, EventArgs e) => RefreshPlatformMetadata();
+
+    private RedactedMediaMetadata ResolveDisplayMetadata(Track? track)
+    {
+        var rawTitle = !string.IsNullOrWhiteSpace(track?.TranslatedTitle)
+            ? track!.TranslatedTitle
+            : track?.Title;
+        return _discreetMode.ResolveMediaMetadata(rawTitle, track?.VoiceActors, track?.CoverImagePath, track?.IsNsfw == true);
+    }
+
+    private string SafePublishArtwork(string? coverPath)
+    {
+        if (string.IsNullOrEmpty(coverPath) || !File.Exists(coverPath)) return string.Empty;
+        try
+        {
+            return _platformService.PublishArtwork(coverPath);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Artwork could not be published to the lock screen");
+            return string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Re-pushes live metadata to MediaElement, Windows SMTC and Android MediaSession when Discreet Mode toggles
+    /// mid-playback so sensitive info disappears or returns immediately without skipping tracks.
+    /// </summary>
+    public void RefreshPlatformMetadata()
+    {
+        var track = CurrentTrack;
+        var me = _mediaElement;
+        if (track == null || me == null) return;
+
+        var resolved = ResolveDisplayMetadata(track);
+        var durationMs = (long)Math.Max(0, Duration.TotalMilliseconds);
+        var positionMs = (long)Math.Max(0, Position.TotalMilliseconds);
+
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            if (_mediaElement == null || !ReferenceEquals(CurrentTrack, track)) return;
+
+            _mediaElement.MetadataTitle = resolved.Title;
+            _mediaElement.MetadataArtist = resolved.Artist;
+            _mediaElement.MetadataArtworkUrl = resolved.IsRedacted
+                ? string.Empty
+                : SafePublishArtwork(resolved.CoverPath);
+
+            _platformService.OnMediaOpened(
+                resolved.Title,
+                resolved.Artist,
+                _currentAlbumFolderPath,
+                durationMs,
+                resolved.CoverPath,
+                resolved.IsRedacted);
+            _platformService.OnPlaybackStateChanged(IsPlaying, resolved.Title, _currentAlbumFolderPath, positionMs);
+        });
     }
 
     [ObservableProperty]
@@ -254,7 +319,8 @@ public partial class AudioService : ObservableObject, IDisposable
         var wasPlaying = IsPlaying;
         Position = target;
         _ = SeekAndResumeAsync(me, target, wasPlaying);
-        _platformService.OnPlaybackStateChanged(IsPlaying, CurrentTrack?.Title, _currentAlbumFolderPath, (long)target.TotalMilliseconds);
+        var meta = ResolveDisplayMetadata(CurrentTrack);
+        _platformService.OnPlaybackStateChanged(IsPlaying, meta.Title, _currentAlbumFolderPath, (long)target.TotalMilliseconds);
     }
 
     private async Task SeekAndResumeAsync(CommunityToolkit.Maui.Views.MediaElement me, TimeSpan target, bool wasPlaying)
@@ -338,7 +404,8 @@ public partial class AudioService : ObservableObject, IDisposable
 
             // Only after the seek completes, or playback resumes at the old position.
             if (wasPlaying) me.Play();
-            _platformService.OnPlaybackStateChanged(IsPlaying, CurrentTrack?.Title, _currentAlbumFolderPath, (long)SeekPosition.TotalMilliseconds);
+            var meta = ResolveDisplayMetadata(CurrentTrack);
+            _platformService.OnPlaybackStateChanged(IsPlaying, meta.Title, _currentAlbumFolderPath, (long)SeekPosition.TotalMilliseconds);
         }
         catch (Exception ex)
         {
@@ -439,10 +506,19 @@ public partial class AudioService : ObservableObject, IDisposable
         var isCloudSession = IsCloudLibrary();
         if (!isCloudSession && !File.Exists(sessionTrack.FilePath)) return;
 
+        // Backfill NSFW status from the cached work when restoring a session saved before Track.IsNsfw existed.
+        var cachedWorkNsfw = !string.IsNullOrEmpty(session.AlbumFolderPath) &&
+                             _cacheService.GetWork(session.AlbumFolderPath)?.IsNsfw == true;
+
         Track track;
         lock (_playlistLock)
         {
-            _playlist = session.Playlist.Select(ToTrack).ToList();
+            _playlist = session.Playlist.Select(saved =>
+            {
+                var t = ToTrack(saved);
+                if (cachedWorkNsfw) t.IsNsfw = true;
+                return t;
+            }).ToList();
             _currentIndex = session.CurrentTrackIndex;
             track = _playlist[_currentIndex];
         }
@@ -454,14 +530,9 @@ public partial class AudioService : ObservableObject, IDisposable
         Interlocked.Increment(ref _sourceGeneration);
         ResetDurationObservation();
 
-        me.MetadataTitle = !string.IsNullOrWhiteSpace(track.TranslatedTitle)
-            ? track.TranslatedTitle
-            : track.Title;
-
-        me.MetadataArtist = !string.IsNullOrWhiteSpace(track.VoiceActors)
-            ? track.VoiceActors
-            : AppConstants.DefaultArtist;
-
+        var resolved = ResolveDisplayMetadata(track);
+        me.MetadataTitle = resolved.Title;
+        me.MetadataArtist = resolved.Artist;
         me.MetadataArtworkUrl = string.Empty;
 
         _isRestoringSession = true;
@@ -545,32 +616,18 @@ PlayTrackInternalAsync(track).FireAndForget(ex => _logger.LogWarning(ex, "Backgr
             OnPropertyChanged(nameof(PlaybackProgress));
             SaveSession();
 
-            me.MetadataTitle = !string.IsNullOrWhiteSpace(track.TranslatedTitle)
-                ? track.TranslatedTitle
-                : track.Title;
+            var resolved = ResolveDisplayMetadata(track);
+            me.MetadataTitle = resolved.Title;
+            me.MetadataArtist = resolved.Artist;
 
-            me.MetadataArtist = !string.IsNullOrWhiteSpace(track.VoiceActors)
-                ? track.VoiceActors
-                : AppConstants.DefaultArtist;
-
-            _logger.LogInformation("Setting artwork from {File}", Synesthesia_Audio.Core.LogRedactor.FileName(track.CoverImagePath));
-
-            if (!string.IsNullOrEmpty(track.CoverImagePath) && System.IO.File.Exists(track.CoverImagePath))
+            if (resolved.IsRedacted)
             {
-                try
-                {
-                    me.MetadataArtworkUrl = _platformService.PublishArtwork(track.CoverImagePath);
-                }
-                catch (Exception ex)
-                {
-                    // Logged because a FileProvider misconfiguration otherwise just yields no artwork.
-                    _logger.LogWarning(ex, "Artwork could not be published to the lock screen");
-                    me.MetadataArtworkUrl = string.Empty;
-                }
+                me.MetadataArtworkUrl = string.Empty;
             }
             else
             {
-                me.MetadataArtworkUrl = string.Empty;
+                _logger.LogInformation("Setting artwork from {File}", Synesthesia_Audio.Core.LogRedactor.FileName(resolved.CoverPath));
+                me.MetadataArtworkUrl = SafePublishArtwork(resolved.CoverPath);
             }
 
             if (isCloud)
@@ -847,7 +904,8 @@ ShowPlaybackAlertAsync(message).FireAndForget(ex => _logger.LogWarning(ex, "Back
         TranslatedTitle = saved.TranslatedTitle,
         FilePath = saved.FilePath,
         CoverImagePath = saved.CoverImagePath,
-        VoiceActors = saved.VoiceActors
+        VoiceActors = saved.VoiceActors,
+        IsNsfw = saved.IsNsfw
     };
 
     private static PlaybackSessionTrack ToSessionTrack(Track track) => new()
@@ -856,7 +914,8 @@ ShowPlaybackAlertAsync(message).FireAndForget(ex => _logger.LogWarning(ex, "Back
         TranslatedTitle = track.TranslatedTitle,
         FilePath = track.FilePath,
         CoverImagePath = track.CoverImagePath,
-        VoiceActors = track.VoiceActors
+        VoiceActors = track.VoiceActors,
+        IsNsfw = track.IsNsfw
     };
 
     private bool IsCloudLibrary() =>
@@ -947,7 +1006,8 @@ _sessionService.SaveAsync(dto).FireAndForget(ex => _logger.LogWarning(ex, "Backg
     {
         IsPlaying = e.NewState == MediaElementState.Playing;
         IsBuffering = e.NewState == MediaElementState.Buffering || e.NewState == MediaElementState.Opening;
-        _platformService.OnPlaybackStateChanged(IsPlaying, CurrentTrack?.Title, _currentAlbumFolderPath, (long)Position.TotalMilliseconds);
+        var meta = ResolveDisplayMetadata(CurrentTrack);
+        _platformService.OnPlaybackStateChanged(IsPlaying, meta.Title, _currentAlbumFolderPath, (long)Position.TotalMilliseconds);
 
         if (e.NewState == MediaElementState.Stopped)
         {
@@ -985,12 +1045,7 @@ _sessionService.SaveAsync(dto).FireAndForget(ex => _logger.LogWarning(ex, "Backg
             if (me == null) return;
             Duration = me.Duration;
 
-            var displayTitle = !string.IsNullOrWhiteSpace(CurrentTrack?.TranslatedTitle)
-                ? CurrentTrack.TranslatedTitle
-                : CurrentTrack?.Title;
-            var displayArtist = !string.IsNullOrWhiteSpace(CurrentTrack?.VoiceActors)
-                ? CurrentTrack.VoiceActors
-                : AppConstants.DefaultArtist;
+            var resolved = ResolveDisplayMetadata(CurrentTrack);
             var durationMs = (long)Math.Max(0, Duration.TotalMilliseconds);
 
             if (_isRestoringSession)
@@ -1007,11 +1062,11 @@ _sessionService.SaveAsync(dto).FireAndForget(ex => _logger.LogWarning(ex, "Backg
                 }
                 _logger.LogInformation("OnMediaOpened — pausing for session restore");
                 me.Pause();
-                _platformService.OnMediaOpened(displayTitle, displayArtist, _currentAlbumFolderPath, durationMs, CurrentTrack?.CoverImagePath);
+                _platformService.OnMediaOpened(resolved.Title, resolved.Artist, _currentAlbumFolderPath, durationMs, resolved.CoverPath, resolved.IsRedacted);
             }
             else
             {
-                _platformService.OnMediaOpened(displayTitle, displayArtist, _currentAlbumFolderPath, durationMs, CurrentTrack?.CoverImagePath);
+                _platformService.OnMediaOpened(resolved.Title, resolved.Artist, _currentAlbumFolderPath, durationMs, resolved.CoverPath, resolved.IsRedacted);
             }
         }
         catch (Exception ex)

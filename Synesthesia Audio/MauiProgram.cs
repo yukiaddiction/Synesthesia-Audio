@@ -80,11 +80,15 @@ public static class MauiProgram
         builder.Services.AddSingleton<ScanFolderService>();
 #if ANDROID
         builder.Services.AddSingleton<IAudioPlatformService, AndroidAudioPlatformService>();
+        builder.Services.AddSingleton<INativeAuthService, AndroidNativeAuthService>();
 #elif WINDOWS
         builder.Services.AddSingleton<IAudioPlatformService, WindowsAudioPlatformService>();
+        builder.Services.AddSingleton<INativeAuthService, WindowsNativeAuthService>();
 #else
         builder.Services.AddSingleton<IAudioPlatformService, DefaultAudioPlatformService>();
+        builder.Services.AddSingleton<INativeAuthService, DefaultNativeAuthService>();
 #endif
+        builder.Services.AddSingleton<DiscreetModeService>();
         builder.Services.AddSingleton<AudioService>();
         builder.Services.AddSingleton<PlaybackSessionService>();
         builder.Services.AddSingleton<CoverImageCache>();

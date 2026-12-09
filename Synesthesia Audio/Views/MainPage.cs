@@ -56,6 +56,20 @@ public class MainPage : ContentPage
         _subtitleLabel = scaffold.SubtitleLabel;
         scaffold.TitleLabel.Bind(Label.TextProperty, nameof(MainViewModel.Title));
 
+        var lockR18Button = GlassTheme.IconButton("\uD83D\uDD12", AppFontSizes.ButtonLarge)
+            .Bind(Button.CommandProperty, nameof(MainViewModel.LockR18Command))
+            .Bind(VisualElement.IsVisibleProperty, $"{nameof(MainViewModel.DiscreetMode)}.{nameof(DiscreetModeService.IsR18Unlocked)}")
+            .Invoke(b => b.AutomationId = "LockR18Button");
+        ToolTipProperties.SetText(lockR18Button, "Lock R-18 shelf");
+        SemanticProperties.SetDescription(lockR18Button, "Lock R-18 shelf");
+
+        var discreetButton = GlassTheme.IconButton(string.Empty, AppFontSizes.ButtonLarge)
+            .Bind(Button.TextProperty, $"{nameof(MainViewModel.DiscreetMode)}.{nameof(DiscreetModeService.QuickToggleIcon)}")
+            .Bind(ToolTipProperties.TextProperty, $"{nameof(MainViewModel.DiscreetMode)}.{nameof(DiscreetModeService.QuickToggleTooltip)}")
+            .Bind(Button.CommandProperty, nameof(MainViewModel.ToggleDiscreetModeCommand))
+            .Invoke(b => b.AutomationId = "DiscreetModeButton");
+        SemanticProperties.SetDescription(discreetButton, "Toggle discreet mode");
+
         var sortButton = GlassTheme.IconButton("\u21C5", AppFontSizes.ButtonLarge)
             .Bind(Button.CommandProperty, nameof(MainViewModel.ShowSortOptionsCommand))
             .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasFolderSelected))
@@ -72,6 +86,8 @@ public class MainPage : ContentPage
         SemanticProperties.SetDescription(rescanButton, "Rescan shelf");
         SemanticProperties.SetHint(rescanButton, "Scans the selected folder again");
 
+        scaffold.Actions.Add(lockR18Button);
+        scaffold.Actions.Add(discreetButton);
         scaffold.Actions.Add(sortButton);
         scaffold.Actions.Add(rescanButton);
 

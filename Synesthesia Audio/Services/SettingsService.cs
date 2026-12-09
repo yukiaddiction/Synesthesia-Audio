@@ -9,6 +9,7 @@ public class SettingsService
 {
     private const string CloudPasswordKey = "CloudPassword";
     private const string TranslationApiKeyKey = "TranslationApiKey";
+    private const string R18PinHashKey = "R18PinHash";
 
     private readonly string _settingsFilePath;
     private readonly ILogger<SettingsService> _logger;
@@ -150,7 +151,12 @@ public class SettingsService
         TranslationCustomBaseUrl = source.TranslationCustomBaseUrl,
         TranslationCustomAuthHeader = source.TranslationCustomAuthHeader,
         TranslationCustomAuthScheme = source.TranslationCustomAuthScheme,
-        TranslationApiKey = source.TranslationApiKey
+        TranslationApiKey = source.TranslationApiKey,
+        IsDiscreetModeEnabled = source.IsDiscreetModeEnabled,
+        DiscreetModeScope = DiscreetScopes.Normalize(source.DiscreetModeScope),
+        MaskNsfwCoversInApp = source.MaskNsfwCoversInApp,
+        IsR18LockEnabled = source.IsR18LockEnabled,
+        PreferNativeBiometricLock = source.PreferNativeBiometricLock
     };
 
     public GeneralSettings GetSettingsSnapshot()
@@ -206,6 +212,45 @@ public class SettingsService
     }
 
     public Task FlushAsync() => _store.FlushAsync();
+
+    public async Task<string?> GetR18PinHashAsync()
+    {
+        try
+        {
+            var hash = await _secureStore.GetAsync(R18PinHashKey).ConfigureAwait(false);
+            return string.IsNullOrWhiteSpace(hash) ? null : hash;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "GetR18PinHashAsync: secure store read failed");
+            return null;
+        }
+    }
+
+    public async Task<bool> SetR18PinHashAsync(string hash)
+    {
+        try
+        {
+            return await _secureStore.SetAsync(R18PinHashKey, hash).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "SetR18PinHashAsync: secure store write failed");
+            return false;
+        }
+    }
+
+    public async Task ClearR18PinHashAsync()
+    {
+        try
+        {
+            await _secureStore.RemoveAsync(R18PinHashKey).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "ClearR18PinHashAsync: secure store remove failed");
+        }
+    }
 
     public void SaveSettings(GeneralSettings settings)
     {

@@ -54,6 +54,16 @@ public sealed class StartupNavigation
             return;
         }
 
+        if (work.IsNsfw)
+        {
+            var discreet = IPlatformApplication.Current?.Services?.GetService<DiscreetModeService>();
+            if (discreet?.IsR18LockedNow == true &&
+                !await discreet.EnsureR18UnlockedAsync("Authenticate to open this R-18 work").ConfigureAwait(false))
+            {
+                return;
+            }
+        }
+
         await navigationService.GoToAsync("//Library").ConfigureAwait(false);
         await navigationService.GoToAsync(
             nameof(Views.AlbumPage),

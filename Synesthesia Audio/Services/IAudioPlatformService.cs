@@ -7,7 +7,7 @@ public interface IAudioPlatformService
     void OnPlayStarted(MediaElement mediaElement);
     void OnAlbumChanged(string albumFolderPath);
     void OnPlaybackStateChanged(bool isPlaying, string? trackTitle, string albumFolderPath, long positionMs = 0);
-    void OnMediaOpened(string? trackTitle, string? artist, string albumFolderPath, long durationMs = 0, string? coverPath = null);
+    void OnMediaOpened(string? trackTitle, string? artist, string albumFolderPath, long durationMs = 0, string? coverPath = null, bool isRedacted = false);
     void OnPlaybackStopped();
 
     /// <summary>False means playback must not start: another app (a call, another player) owns the audio output.</summary>

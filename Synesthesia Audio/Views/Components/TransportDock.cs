@@ -49,9 +49,16 @@ public sealed class TransportDock : Border
                     HeightRequest = 52,
                     Padding = 0,
                     BackgroundColor = AppColors.CoverPlaceholder,
-                    Content = new Image { Aspect = Aspect.AspectFill }
-                        .Bind(Image.SourceProperty, $"{nameof(AudioService.CurrentTrack)}.{nameof(Track.CoverImagePath)}",
-                            converter: CoverThumbnailConverter.Small)
+                    Content = new Grid
+                    {
+                        Children =
+                        {
+                            new Image { Aspect = Aspect.AspectFill }
+                                .Bind(Image.SourceProperty, $"{nameof(AudioService.CurrentTrack)}.{nameof(Track.CoverImagePath)}",
+                                    converter: CoverThumbnailConverter.Small),
+                            CoverImageView.CreatePrivacyShield($"{nameof(AudioService.CurrentTrack)}.{nameof(Track.IsNsfw)}", compact: true)
+                        }
+                    }
                 }.Column(0),
 
                 new VerticalStackLayout
@@ -110,6 +117,13 @@ public sealed class TransportDock : Border
                         if (string.IsNullOrEmpty(folderPath)) return;
                         var work = cacheService.GetWork(folderPath);
                         if (work == null) return;
+                        if (work.IsNsfw)
+                        {
+                            var discreet = IPlatformApplication.Current?.Services?.GetService<DiscreetModeService>();
+                            if (discreet?.IsR18LockedNow == true &&
+                                !await discreet.EnsureR18UnlockedAsync("Authenticate to open this R-18 work"))
+                                return;
+                        }
                         var shell = Shell.Current;
                         if (shell == null) return;
                         if (shell.CurrentPage is AlbumPage currentAlbum &&

@@ -27,6 +27,7 @@ public class AlbumCardView : Border
         Margin = AppLayout.WorkCardMargin;
 
         var cover = CoverImageView.Card(nameof(WorkMetadata.CoverImagePath));
+        cover.Children.Add(CoverImageView.CreatePrivacyShield(nameof(WorkMetadata.IsNsfw)));
 
         var rating = new Border
         {

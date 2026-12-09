@@ -22,8 +22,10 @@ public partial class SettingsViewModel : BaseViewModel
     private readonly Synesthesia_Audio.Services.Cloud.ICloudProvider _cloudProvider;
     private readonly ITranslationService _translationService;
     private readonly Services.Translation.NameRomanizationService _nameRomanization;
+    private readonly DiscreetModeService _discreetMode;
 
     private bool _suppressInstantSave = true;
+    private bool _updatingR18Lock;
 
     [ObservableProperty]
     private string _baseAudioFolderPath = string.Empty;
@@ -79,6 +81,32 @@ public partial class SettingsViewModel : BaseViewModel
     [ObservableProperty]
     private bool _isTestingTranslation;
 
+    public const string AuthMethodNative = "System biometrics (Windows Hello / Device)";
+    public const string AuthMethodPin = "App PIN";
+
+    public string[] DiscreetScopeOptions { get; } = { "R-18 works only", "All works" };
+    public string[] AuthMethodOptions { get; } = { AuthMethodNative, AuthMethodPin };
+
+    [ObservableProperty]
+    private bool _isDiscreetModeEnabled;
+
+    [ObservableProperty]
+    private string _discreetScopeDisplay = "R-18 works only";
+
+    [ObservableProperty]
+    private bool _maskNsfwCoversInApp = true;
+
+    [ObservableProperty]
+    private bool _isR18LockEnabled;
+
+    [ObservableProperty]
+    private string _authMethodDisplay = AuthMethodNative;
+
+    [ObservableProperty]
+    private string _privacyStatusText = string.Empty;
+
+    public bool CanLockR18Now => _discreetMode.IsR18Unlocked;
+
     public string[] TranslationProviderOptions => TranslationProviders.All;
 
     // GTranslate needs no key, so the key fields only appear for paid providers.
@@ -104,7 +132,7 @@ public partial class SettingsViewModel : BaseViewModel
 
     public string AppVersionText => $"Version {AppInfo.Current.VersionString}";
 
-    public SettingsViewModel(SettingsService settingsService, LibraryCacheService cacheService, MainViewModel mainViewModel, Synesthesia_Audio.Services.Cloud.ICloudProvider cloudProvider, LogService logService, ITranslationService translationService, Services.Translation.NameRomanizationService nameRomanization, IDialogService dialogService, INavigationService navigationService, ILoggerFactory loggerFactory)
+    public SettingsViewModel(SettingsService settingsService, LibraryCacheService cacheService, MainViewModel mainViewModel, Synesthesia_Audio.Services.Cloud.ICloudProvider cloudProvider, LogService logService, ITranslationService translationService, Services.Translation.NameRomanizationService nameRomanization, DiscreetModeService discreetMode, IDialogService dialogService, INavigationService navigationService, ILoggerFactory loggerFactory)
     {
         Title = "Settings";
         _settingsService = settingsService;
@@ -114,6 +142,7 @@ public partial class SettingsViewModel : BaseViewModel
         _logService = logService;
         _translationService = translationService;
         _nameRomanization = nameRomanization;
+        _discreetMode = discreetMode;
         _dialog = dialogService;
         _navigation = navigationService;
         _loggerFactory = loggerFactory;
@@ -137,11 +166,30 @@ public partial class SettingsViewModel : BaseViewModel
         TranslationCustomAuthScheme = _settingsService.CurrentSettings.TranslationCustomAuthScheme;
         TranslationApiKey = _settingsService.CurrentSettings.TranslationApiKey;
 
+        SyncDiscreetProperties();
+        _discreetMode.PropertyChanged += (_, e) =>
+        {
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (e.PropertyName is nameof(DiscreetModeService.IsDiscreetModeEnabled)
+                    or nameof(DiscreetModeService.DiscreetModeScope)
+                    or nameof(DiscreetModeService.MaskNsfwCoversInApp)
+                    or nameof(DiscreetModeService.IsR18LockEnabled)
+                    or nameof(DiscreetModeService.PreferNativeBiometricLock))
+                {
+                    SyncDiscreetProperties();
+                }
+                if (e.PropertyName == nameof(DiscreetModeService.IsR18Unlocked))
+                    OnPropertyChanged(nameof(CanLockR18Now));
+            });
+        };
+
         UpdateSelectionStates();
         _suppressInstantSave = false;
 
         RefreshLogSummaryAsync();
         CheckBatteryStatus();
+        _ = RefreshPrivacyStatusAsync();
         _ = LoadSettingsAndSecretsAsync();
 
         _logger.LogInformation("SettingsViewModel initialized — storage: {Storage}, darkMode: {DarkMode}, translateTags: {TranslateTags}, translation: {Provider}",
@@ -179,6 +227,7 @@ public partial class SettingsViewModel : BaseViewModel
                     if (string.IsNullOrEmpty(TranslationCustomBaseUrl)) TranslationCustomBaseUrl = current.TranslationCustomBaseUrl;
                     if (string.IsNullOrEmpty(TranslationCustomAuthHeader)) TranslationCustomAuthHeader = current.TranslationCustomAuthHeader;
                     if (string.IsNullOrEmpty(TranslationCustomAuthScheme)) TranslationCustomAuthScheme = current.TranslationCustomAuthScheme;
+                    SyncDiscreetProperties();
                     UpdateSelectionStates();
                     OnPropertyChanged(nameof(SecureStorageWarning));
                     OnPropertyChanged(nameof(IsSecureStorageWarningVisible));
@@ -198,6 +247,9 @@ public partial class SettingsViewModel : BaseViewModel
     public void RefreshStatus()
     {
         RefreshLogSummaryAsync();
+        SyncDiscreetProperties();
+        _ = RefreshPrivacyStatusAsync();
+        OnPropertyChanged(nameof(CanLockR18Now));
         CheckBatteryStatus();
         // Sync folder path if MainViewModel picked one directly.
         var savedPath = _settingsService.CurrentSettings.BaseAudioFolderPath;
@@ -712,5 +764,120 @@ public partial class SettingsViewModel : BaseViewModel
 #else
         await _dialog.AlertAsync("Battery Optimization", "Not required on this platform.", "OK");
 #endif
+    }
+
+    private void SyncDiscreetProperties()
+    {
+        var previousSuppress = _suppressInstantSave;
+        _suppressInstantSave = true;
+        try
+        {
+            IsDiscreetModeEnabled = _discreetMode.IsDiscreetModeEnabled;
+            DiscreetScopeDisplay = DiscreetScopes.DisplayName(_discreetMode.DiscreetModeScope);
+            MaskNsfwCoversInApp = _discreetMode.MaskNsfwCoversInApp;
+            IsR18LockEnabled = _discreetMode.IsR18LockEnabled;
+            AuthMethodDisplay = _discreetMode.PreferNativeBiometricLock ? AuthMethodNative : AuthMethodPin;
+            OnPropertyChanged(nameof(CanLockR18Now));
+        }
+        finally
+        {
+            _suppressInstantSave = previousSuppress;
+        }
+    }
+
+    private async Task RefreshPrivacyStatusAsync()
+    {
+        try
+        {
+            var nativeAvailable = await _discreetMode.IsNativeAuthAvailableAsync().ConfigureAwait(false);
+            var hasPin = await _discreetMode.HasPinConfiguredAsync().ConfigureAwait(false);
+            var nativeText = nativeAvailable ? "System authentication available" : "System authentication unavailable";
+            var pinText = hasPin ? "Fallback PIN configured" : "No fallback PIN set";
+            MainThread.BeginInvokeOnMainThread(() => PrivacyStatusText = $"{nativeText} \u00B7 {pinText}");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Refreshing privacy status failed");
+        }
+    }
+
+    partial void OnIsDiscreetModeEnabledChanged(bool value)
+    {
+        if (_suppressInstantSave) return;
+        _discreetMode.SetDiscreetMode(value);
+    }
+
+    partial void OnDiscreetScopeDisplayChanged(string value)
+    {
+        if (_suppressInstantSave) return;
+        _discreetMode.SetDiscreetScope(DiscreetScopes.FromDisplayName(value));
+    }
+
+    partial void OnMaskNsfwCoversInAppChanged(bool value)
+    {
+        if (_suppressInstantSave) return;
+        _discreetMode.SetMaskNsfwCoversInApp(value);
+    }
+
+    partial void OnAuthMethodDisplayChanged(string value)
+    {
+        if (_suppressInstantSave) return;
+        _discreetMode.SetPreferNativeBiometricLock(string.Equals(value, AuthMethodNative, StringComparison.Ordinal));
+    }
+
+    partial void OnIsR18LockEnabledChanged(bool value)
+    {
+        if (_suppressInstantSave || _updatingR18Lock) return;
+        _ = ApplyR18LockChangeAsync(value);
+    }
+
+    private async Task ApplyR18LockChangeAsync(bool enable)
+    {
+        _updatingR18Lock = true;
+        try
+        {
+            var ok = await _discreetMode.SetR18LockEnabledAsync(enable);
+            if (!ok)
+            {
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    _suppressInstantSave = true;
+                    IsR18LockEnabled = _discreetMode.IsR18LockEnabled;
+                    _suppressInstantSave = false;
+                });
+            }
+            await RefreshPrivacyStatusAsync();
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                OnPropertyChanged(nameof(CanLockR18Now));
+                OnPropertyChanged(nameof(SecureStorageWarning));
+                OnPropertyChanged(nameof(IsSecureStorageWarningVisible));
+            });
+        }
+        finally
+        {
+            _updatingR18Lock = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task ConfigureR18PinAsync()
+    {
+        var saved = await _discreetMode.SetOrChangePinAsync();
+        await RefreshPrivacyStatusAsync();
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            OnPropertyChanged(nameof(SecureStorageWarning));
+            OnPropertyChanged(nameof(IsSecureStorageWarningVisible));
+        });
+        if (saved)
+            await _dialog.AlertAsync("PIN Saved", "Your R-18 fallback PIN has been securely saved.", "OK");
+    }
+
+    [RelayCommand]
+    private void LockR18Now()
+    {
+        _discreetMode.LockR18();
+        OnPropertyChanged(nameof(CanLockR18Now));
     }
 }

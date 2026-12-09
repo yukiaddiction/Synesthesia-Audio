@@ -177,7 +177,10 @@ public sealed class GlassSidebar : Border
         try
         {
             if (filter != null && _viewModel != null)
-                _viewModel.SelectedFilter = filter;
+            {
+                if (!await _viewModel.TrySelectFilterAsync(filter))
+                    return;
+            }
 
             if (Shell.Current is { } shell)
             {

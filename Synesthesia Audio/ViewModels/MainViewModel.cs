@@ -17,6 +17,7 @@ public partial class MainViewModel : BaseViewModel, IDisposable
     private readonly ScanFolderService _scanService;
     private readonly SettingsService _settingsService;
     private readonly ScanStateService _scanStateService;
+    public DiscreetModeService DiscreetMode { get; }
     private List<WorkMetadata> _allWorks = new();
 
     private readonly LibraryCacheService _cacheService;
@@ -80,23 +81,65 @@ public partial class MainViewModel : BaseViewModel, IDisposable
 
     public bool HasFolderSelected => !string.IsNullOrEmpty(_settingsService.CurrentSettings.BaseAudioFolderPath);
 
-    public MainViewModel(ScanFolderService scanService, SettingsService settingsService, LibraryCacheService cacheService, ScanStateService scanStateService, IDialogService dialogService, INavigationService navigationService, ILogger<MainViewModel> logger)
+    public MainViewModel(ScanFolderService scanService, SettingsService settingsService, LibraryCacheService cacheService, ScanStateService scanStateService, DiscreetModeService discreetMode, IDialogService dialogService, INavigationService navigationService, ILoggerFactory loggerFactory)
     {
         _scanService = scanService;
         _settingsService = settingsService;
         _cacheService = cacheService;
         _scanStateService = scanStateService;
-        _logger = logger;
+        DiscreetMode = discreetMode;
+        _logger = loggerFactory.CreateLogger<MainViewModel>();
         _dialog = dialogService;
         _navigation = navigationService;
 
         var savedFilter = Preferences.Get("LastSelectedFilter", FilterAllAge);
+        if (DiscreetMode.IsR18LockedNow && !string.Equals(savedFilter, FilterAllAge, StringComparison.OrdinalIgnoreCase))
+            savedFilter = FilterAllAge;
         _selectedFilter = savedFilter;
         Title = FilterTitle(savedFilter);
         _sortOption = Preferences.Get("LastSortOption", SortOptions[0]);
 
+        DiscreetMode.R18Locked += OnR18Locked;
+
         _logger.LogInformation("MainViewModel initialized — filter: {Filter}, sort: {Sort}", savedFilter, SortOption);
     }
+
+    private void OnR18Locked(object? sender, EventArgs e)
+    {
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            if (!string.Equals(SelectedFilter, FilterAllAge, StringComparison.OrdinalIgnoreCase))
+                SelectedFilter = FilterAllAge;
+            if (SelectedWork?.IsNsfw == true)
+                SelectedWork = null;
+        });
+    }
+
+    /// <summary>
+    /// Switches the active shelf filter, prompting for authentication when R-18 lock is enabled and the target
+    /// shelf can display adult works.
+    /// </summary>
+    public async Task<bool> TrySelectFilterAsync(string filter)
+    {
+        var requiresUnlock = !string.Equals(filter, FilterAllAge, StringComparison.OrdinalIgnoreCase);
+        if (requiresUnlock && DiscreetMode.IsR18LockedNow)
+        {
+            var reason = string.Equals(filter, FilterR18, StringComparison.OrdinalIgnoreCase)
+                ? "Authenticate to open the R-18 shelf"
+                : "Authenticate to view all works (includes R-18)";
+            if (!await DiscreetMode.EnsureR18UnlockedAsync(reason))
+                return false;
+        }
+
+        SelectedFilter = filter;
+        return true;
+    }
+
+    [RelayCommand]
+    private void ToggleDiscreetMode() => DiscreetMode.ToggleDiscreetMode();
+
+    [RelayCommand]
+    private void LockR18() => DiscreetMode.LockR18();
 
     private Timer? _searchDebounceTimer;
 
@@ -145,6 +188,12 @@ public partial class MainViewModel : BaseViewModel, IDisposable
         {
             // Stores load lazily; reading before they finish shows an empty library and makes every folder look new.
             await Task.WhenAll(_cacheService.Loaded, _settingsService.Loaded, _scanStateService.Loaded);
+            DiscreetMode.SyncFromSettings();
+
+            if (DiscreetMode.IsR18LockedNow && !string.Equals(SelectedFilter, FilterAllAge, StringComparison.OrdinalIgnoreCase))
+            {
+                await MainThread.InvokeOnMainThreadAsync(() => SelectedFilter = FilterAllAge);
+            }
 
             _logger.LogInformation("Library initializing — works in cache: {Count}", _allWorks.Count);
 #if ANDROID
@@ -632,6 +681,12 @@ public partial class MainViewModel : BaseViewModel, IDisposable
     {
         if (album == null) return;
 
+        if (album.IsNsfw && DiscreetMode.IsR18LockedNow)
+        {
+            if (!await DiscreetMode.EnsureR18UnlockedAsync("Authenticate to open this R-18 work"))
+                return;
+        }
+
         // A double tap also fires the single-tap handler; the guard stops two album pages being pushed.
         await NavigationGuard.RunAsync(() =>
             _navigation.GoToAsync(nameof(AlbumPage), new Dictionary<string, object> { { "Album", album } }));
@@ -652,6 +707,7 @@ public partial class MainViewModel : BaseViewModel, IDisposable
 
     public void Dispose()
     {
+        DiscreetMode.R18Locked -= OnR18Locked;
         lock (_scanPollLock)
         {
             _searchDebounceTimer?.Dispose();

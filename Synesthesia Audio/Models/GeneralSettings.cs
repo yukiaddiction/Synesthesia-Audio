@@ -32,4 +32,11 @@ public class GeneralSettings
 
     [JsonIgnore]
     public string CloudPassword { get; set; } = string.Empty;
+
+    // Discreet mode & R-18 shelf protection.
+    public bool IsDiscreetModeEnabled { get; set; }
+    public string DiscreetModeScope { get; set; } = Synesthesia_Audio.Core.DiscreetScopes.NsfwOnly;
+    public bool MaskNsfwCoversInApp { get; set; } = true;
+    public bool IsR18LockEnabled { get; set; }
+    public bool PreferNativeBiometricLock { get; set; } = true;
 }

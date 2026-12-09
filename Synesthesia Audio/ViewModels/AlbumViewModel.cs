@@ -11,6 +11,7 @@ namespace Synesthesia_Audio.ViewModels;
 public partial class AlbumViewModel : BaseViewModel
 {
     public AudioService AudioService { get; }
+    public DiscreetModeService DiscreetMode { get; }
     private readonly LibraryCacheService _cacheService;
     private readonly MainViewModel _mainViewModel;
     private readonly DLsiteService _dlsiteService;
@@ -28,11 +29,24 @@ public partial class AlbumViewModel : BaseViewModel
         {
             if (SetProperty(ref _album, value))
             {
+                IsCoverRevealed = false;
                 OnPropertyChanged(nameof(GenreTags));
                 OnPropertyChanged(nameof(SceneCountText));
+                OnPropertyChanged(nameof(IsCoverMaskedByPolicy));
             }
         }
     }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RevealCoverButtonText))]
+    private bool _isCoverRevealed;
+
+    public bool IsCoverMaskedByPolicy => Album != null && DiscreetMode.ShouldMaskCover(Album.IsNsfw);
+
+    public string RevealCoverButtonText => IsCoverRevealed ? "Hide cover" : "Reveal cover";
+
+    [RelayCommand]
+    private void ToggleRevealCover() => IsCoverRevealed = !IsCoverRevealed;
 
     public List<string> GenreTags => Album?.Genre?
         .Split(new[] { ',', '/' }, StringSplitOptions.RemoveEmptyEntries)
@@ -55,9 +69,10 @@ public partial class AlbumViewModel : BaseViewModel
         }
     }
 
-    public AlbumViewModel(AudioService audioService, LibraryCacheService cacheService, MainViewModel mainViewModel, DLsiteService dlsiteService, ITranslationService translationService, IDialogService dialogService, INavigationService navigationService, ILoggerFactory loggerFactory)
+    public AlbumViewModel(AudioService audioService, DiscreetModeService discreetMode, LibraryCacheService cacheService, MainViewModel mainViewModel, DLsiteService dlsiteService, ITranslationService translationService, IDialogService dialogService, INavigationService navigationService, ILoggerFactory loggerFactory)
     {
         AudioService = audioService;
+        DiscreetMode = discreetMode;
         _cacheService = cacheService;
         _mainViewModel = mainViewModel;
         _dlsiteService = dlsiteService;
@@ -66,6 +81,15 @@ public partial class AlbumViewModel : BaseViewModel
         _navigation = navigationService;
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<AlbumViewModel>();
+        _discreetChangedHandler = (_, _) => MainThread.BeginInvokeOnMainThread(() => OnPropertyChanged(nameof(IsCoverMaskedByPolicy)));
+        DiscreetMode.DiscreetStateChanged += _discreetChangedHandler;
+    }
+
+    private readonly EventHandler _discreetChangedHandler;
+
+    public void Cleanup()
+    {
+        DiscreetMode.DiscreetStateChanged -= _discreetChangedHandler;
     }
 
     private CancellationTokenSource? _translateCts;
@@ -151,6 +175,7 @@ public partial class AlbumViewModel : BaseViewModel
         {
             t.CoverImagePath = Album.CoverImagePath;
             t.VoiceActors = Album.VA;
+            t.IsNsfw = Album.IsNsfw;
         }
 
         AudioService.SetCurrentAlbumFolderPath(Album.FolderPath);

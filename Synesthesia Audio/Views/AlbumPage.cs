@@ -96,6 +96,12 @@ public class AlbumPage : ContentPage
             .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.IsBusy))
             .Invoke(b => SemanticProperties.SetDescription(b, "Cancel translation"));
 
+        var revealCoverButton = GlassTheme.PillButton("Reveal cover", AppFontSizes.Caption, height: 32)
+            .Bind(Button.TextProperty, nameof(AlbumViewModel.RevealCoverButtonText))
+            .Bind(Button.CommandProperty, nameof(AlbumViewModel.ToggleRevealCoverCommand))
+            .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.IsCoverMaskedByPolicy))
+            .Invoke(b => SemanticProperties.SetDescription(b, "Temporarily reveal or hide cover artwork"));
+
         var actions = new VerticalStackLayout
         {
             Spacing = AppLayout.SpacingExtraLarge,
@@ -114,6 +120,7 @@ public class AlbumPage : ContentPage
                             .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.IsBusy)),
                         editButton,
                         translateButton,
+                        revealCoverButton,
                         cancelTranslateButton
                     }
                 }
@@ -315,7 +322,10 @@ public class AlbumPage : ContentPage
     protected override void OnDisappearing()
     {
         if (BindingContext is AlbumViewModel viewModel)
+        {
             viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            viewModel.Cleanup();
+        }
 
         base.OnDisappearing();
     }
@@ -369,6 +379,10 @@ public class AlbumPage : ContentPage
                 HorizontalOptions = LayoutOptions.Center,
                 VerticalOptions = LayoutOptions.Center
             });
+
+        cover.Children.Add(CoverImageView.CreatePrivacyShield(
+            $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.IsNsfw)}",
+            revealedBindingPath: nameof(AlbumViewModel.IsCoverRevealed)));
 
         // Darkens the bottom so the overlapping metadata sheet reads as depth, not as a seam.
         cover.Children.Add(new Border

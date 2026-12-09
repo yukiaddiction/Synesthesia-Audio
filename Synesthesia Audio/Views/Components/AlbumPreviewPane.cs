@@ -73,6 +73,8 @@ public sealed class AlbumPreviewPane : Border
                         VerticalOptions = LayoutOptions.Center
                     }),
 
+                CoverImageView.CreatePrivacyShield($"{nameof(MainViewModel.SelectedWork)}.{nameof(WorkMetadata.IsNsfw)}"),
+
                 new Border
                 {
                     StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },

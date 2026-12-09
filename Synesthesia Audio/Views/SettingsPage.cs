@@ -15,9 +15,11 @@ public class SettingsPage : ContentPage
     private readonly GlassScaffold _scaffold;
     private readonly VerticalStackLayout _libraryGroup;
     private readonly VerticalStackLayout _appearanceGroup;
+    private readonly VerticalStackLayout _privacyGroup;
     private readonly VerticalStackLayout _diagnosticsGroup;
     private readonly GlassNavItem _libraryNav;
     private readonly GlassNavItem _appearanceNav;
+    private readonly GlassNavItem _privacyNav;
     private readonly GlassNavItem _diagnosticsNav;
 
     private int _activeGroupIndex;
@@ -50,6 +52,12 @@ public class SettingsPage : ContentPage
             Children = { GlassTheme.SectionLabel("APPEARANCE"), CreateAppearanceCard() }
         };
 
+        _privacyGroup = new VerticalStackLayout
+        {
+            Spacing = AppLayout.GlassSectionGap,
+            Children = { GlassTheme.SectionLabel("PRIVACY & DISCREET MODE"), CreateDiscreetModeCard(), CreateR18LockCard() }
+        };
+
         _diagnosticsGroup = new VerticalStackLayout
         {
             Spacing = AppLayout.GlassSectionGap,
@@ -59,7 +67,7 @@ public class SettingsPage : ContentPage
         var scrollContent = new VerticalStackLayout
         {
             Spacing = AppLayout.GlassSectionGap,
-            Children = { CreateIdentityCard(), _libraryGroup, _appearanceGroup, _diagnosticsGroup }
+            Children = { CreateIdentityCard(), _libraryGroup, _appearanceGroup, _privacyGroup, _diagnosticsGroup }
         }
         .Bind(VerticalStackLayout.PaddingProperty,
             path: nameof(audioService.CurrentTrack),
@@ -75,7 +83,8 @@ public class SettingsPage : ContentPage
 
         _libraryNav = new GlassNavItem("Library", (_, _) => SelectGroup(0));
         _appearanceNav = new GlassNavItem("Appearance", (_, _) => SelectGroup(1));
-        _diagnosticsNav = new GlassNavItem("Diagnostics", (_, _) => SelectGroup(2));
+        _privacyNav = new GlassNavItem("Privacy", (_, _) => SelectGroup(2));
+        _diagnosticsNav = new GlassNavItem("Diagnostics", (_, _) => SelectGroup(3));
 
         var rail = new Border
         {
@@ -86,7 +95,7 @@ public class SettingsPage : ContentPage
             Content = new VerticalStackLayout
             {
                 Spacing = 0,
-                Children = { _libraryNav, _appearanceNav, _diagnosticsNav }
+                Children = { _libraryNav, _appearanceNav, _privacyNav, _diagnosticsNav }
             }
         }.Glass(strong: true, elevated: true);
 
@@ -133,7 +142,8 @@ public class SettingsPage : ContentPage
 
         _libraryNav.SetActive(index == 0);
         _appearanceNav.SetActive(index == 1);
-        _diagnosticsNav.SetActive(index == 2);
+        _privacyNav.SetActive(index == 2);
+        _diagnosticsNav.SetActive(index == 3);
 
         ApplyGroupVisibility(_scaffold.IsWide);
     }
@@ -141,7 +151,7 @@ public class SettingsPage : ContentPage
     /// <summary>Compact keeps every group stacked; wide shows only the group picked on the rail.</summary>
     private void ApplyGroupVisibility(bool wide)
     {
-        var groups = new[] { _libraryGroup, _appearanceGroup, _diagnosticsGroup };
+        var groups = new[] { _libraryGroup, _appearanceGroup, _privacyGroup, _diagnosticsGroup };
         for (var i = 0; i < groups.Length; i++)
             groups[i].IsVisible = !wide || i == _activeGroupIndex;
     }
@@ -182,6 +192,137 @@ public class SettingsPage : ContentPage
                     .Invoke(s => SemanticProperties.SetDescription(s, "Dark mode"))
                     .GlassSwitch()
                     .Column(1)
+            }
+        });
+    }
+
+    private View CreateDiscreetModeCard()
+    {
+        return CreateCard(new VerticalStackLayout
+        {
+            Spacing = AppLayout.SpacingExtraLarge,
+            Children =
+            {
+                new Grid
+                {
+                    ColumnDefinitions = Columns.Define(Star, Auto),
+                    ColumnSpacing = AppLayout.SpacingSection,
+                    Children =
+                    {
+                        new VerticalStackLayout
+                        {
+                            Spacing = AppLayout.SpacingExtraSmall,
+                            Children =
+                            {
+                                CreateCardTitle("Discreet Mode"),
+                                CreateCardCaption("Replace track titles, cast and artwork on lock screens, notifications and media controls")
+                            }
+                        }.Column(0),
+
+                        new Switch { VerticalOptions = LayoutOptions.Center }
+                            .Bind(Switch.IsToggledProperty, nameof(SettingsViewModel.IsDiscreetModeEnabled))
+                            .Invoke(s => SemanticProperties.SetDescription(s, "Discreet mode"))
+                            .GlassSwitch()
+                            .Column(1)
+                    }
+                },
+
+                CreateFormLabel("Redaction Scope"),
+                new Picker { Title = "Select Redaction Scope" }
+                    .Bind(Picker.ItemsSourceProperty, nameof(SettingsViewModel.DiscreetScopeOptions))
+                    .Bind(Picker.SelectedItemProperty, nameof(SettingsViewModel.DiscreetScopeDisplay))
+                    .Invoke(p => SemanticProperties.SetDescription(p, "Redaction scope"))
+                    .AppThemeBinding(Picker.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark)
+                    .AppThemeBinding(Picker.TitleColorProperty, AppColors.TextTertiaryLight, AppColors.TextSecondaryDark),
+
+                new Grid
+                {
+                    ColumnDefinitions = Columns.Define(Star, Auto),
+                    ColumnSpacing = AppLayout.SpacingSection,
+                    Children =
+                    {
+                        new VerticalStackLayout
+                        {
+                            Spacing = AppLayout.SpacingExtraSmall,
+                            Children =
+                            {
+                                CreateFormLabel("Mask Covers In App"),
+                                CreateCardCaption("Cover sensitive artwork with a privacy shield while Discreet Mode is active")
+                            }
+                        }.Column(0),
+
+                        new Switch { VerticalOptions = LayoutOptions.Center }
+                            .Bind(Switch.IsToggledProperty, nameof(SettingsViewModel.MaskNsfwCoversInApp))
+                            .Invoke(s => SemanticProperties.SetDescription(s, "Mask covers in app"))
+                            .GlassSwitch()
+                            .Column(1)
+                    }
+                }
+            }
+        });
+    }
+
+    private View CreateR18LockCard()
+    {
+        return CreateCard(new VerticalStackLayout
+        {
+            Spacing = AppLayout.SpacingExtraLarge,
+            Children =
+            {
+                new Grid
+                {
+                    ColumnDefinitions = Columns.Define(Star, Auto),
+                    ColumnSpacing = AppLayout.SpacingSection,
+                    Children =
+                    {
+                        new VerticalStackLayout
+                        {
+                            Spacing = AppLayout.SpacingExtraSmall,
+                            Children =
+                            {
+                                CreateCardTitle("R-18 Shelf Lock"),
+                                CreateCardCaption("Require authentication before viewing R-18 works; automatically re-locks when the app goes to background")
+                            }
+                        }.Column(0),
+
+                        new Switch { VerticalOptions = LayoutOptions.Center }
+                            .Bind(Switch.IsToggledProperty, nameof(SettingsViewModel.IsR18LockEnabled))
+                            .Invoke(s => SemanticProperties.SetDescription(s, "R-18 shelf lock"))
+                            .GlassSwitch()
+                            .Column(1)
+                    }
+                },
+
+                CreateFormLabel("Unlock Method"),
+                new Picker { Title = "Select Unlock Method" }
+                    .Bind(Picker.ItemsSourceProperty, nameof(SettingsViewModel.AuthMethodOptions))
+                    .Bind(Picker.SelectedItemProperty, nameof(SettingsViewModel.AuthMethodDisplay))
+                    .Invoke(p => SemanticProperties.SetDescription(p, "Unlock method"))
+                    .AppThemeBinding(Picker.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark)
+                    .AppThemeBinding(Picker.TitleColorProperty, AppColors.TextTertiaryLight, AppColors.TextSecondaryDark),
+
+                new Label { FontSize = AppFontSizes.Caption }
+                    .Bind(Label.TextProperty, nameof(SettingsViewModel.PrivacyStatusText))
+                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
+
+                new Label { FontSize = AppFontSizes.Caption }
+                    .Bind(Label.TextProperty, nameof(SettingsViewModel.SecureStorageWarning))
+                    .Bind(VisualElement.IsVisibleProperty, nameof(SettingsViewModel.IsSecureStorageWarningVisible))
+                    .AppThemeBinding(Label.TextColorProperty, AppColors.WarningLight, AppColors.WarningDark),
+
+                new HorizontalStackLayout
+                {
+                    Spacing = AppLayout.SpacingLarge,
+                    Children =
+                    {
+                        GlassTheme.PillButton("Set / Change PIN", AppFontSizes.Body, accent: true, height: AppLayout.ButtonHeightCompact)
+                            .Bind(Button.CommandProperty, nameof(SettingsViewModel.ConfigureR18PinCommand)),
+
+                        GlassTheme.PillButton("Lock R-18 Now", AppFontSizes.Body, height: AppLayout.ButtonHeightCompact)
+                            .Bind(Button.CommandProperty, nameof(SettingsViewModel.LockR18NowCommand))
+                            .Bind(VisualElement.IsVisibleProperty, nameof(SettingsViewModel.CanLockR18Now))
+                    }
+                }
             }
         });
     }
