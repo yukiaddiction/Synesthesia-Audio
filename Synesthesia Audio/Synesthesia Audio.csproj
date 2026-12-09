@@ -48,9 +48,15 @@
 		     playback, and complete the app's own MediaSession/notification controls.
 		     2.4.0: minor - audit remediation (DPAPI, security hardening, backend/UI/UX fixes),
 		     bundled-only JMnedict name romanisation (removed runtime Kawazu/IPADIC download),
-		     scan/translation cancellation, Windows SMTC, Android SD card support, and log filtering. -->
-		<ApplicationDisplayVersion>2.4.0</ApplicationDisplayVersion>
-		<ApplicationVersion>9</ApplicationVersion>
+		     scan/translation cancellation, Windows SMTC, Android SD card support, and log filtering.
+		     2.5.0: minor - Discreet Mode (OS media/lock-screen redaction, cover masking, native
+		     biometric/PIN R-18 shelf lock), multi-source library management (Booth.pm metadata,
+		     VTuber/Drama CD presets, synesthesia.json sidecars, format/edition variant switching,
+		     per-work resume, Continue Listening, cross-work playlists), Bundled Extras Viewer
+		     (images, auto-encoding Shift-JIS/UTF scripts, native in-app PDF booklet rendering),
+		     and Synced Subtitles & Script Viewer with bilingual JP/EN support. -->
+		<ApplicationDisplayVersion>2.5.0</ApplicationDisplayVersion>
+		<ApplicationVersion>10</ApplicationVersion>
 
 		<!-- To develop, package, and publish an app to the Microsoft Store, see: https://aka.ms/MauiTemplateUnpackaged -->
 		<WindowsPackageType>None</WindowsPackageType>
