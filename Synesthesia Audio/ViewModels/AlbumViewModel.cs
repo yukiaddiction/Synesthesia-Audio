@@ -20,6 +20,7 @@ public partial class AlbumViewModel : BaseViewModel
     private readonly SettingsService _settingsService;
     private readonly WorkProgressService _workProgressService;
     private readonly PlaylistService _playlistService;
+    private readonly ExtrasService _extrasService;
     private readonly ITranslationService _translationService;
     private readonly ILogger<AlbumViewModel> _logger;
     private readonly ILoggerFactory _loggerFactory;
@@ -33,6 +34,17 @@ public partial class AlbumViewModel : BaseViewModel
 
     public event EventHandler? VariantSelectionChanged;
 
+    private List<ExtraFileItem> _discoveredExtras = new();
+    private CancellationTokenSource? _extrasCts;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasExtras))]
+    [NotifyPropertyChangedFor(nameof(ExtrasButtonText))]
+    private int _extrasCount;
+
+    public bool HasExtras => ExtrasCount > 0;
+    public string ExtrasButtonText => ExtrasCount > 0 ? $"Extras ({ExtrasCount})" : "Extras";
+
     private WorkMetadata? _album;
     public WorkMetadata? Album
     {
@@ -44,6 +56,7 @@ public partial class AlbumViewModel : BaseViewModel
                 IsCoverRevealed = false;
                 InitializeVariants();
                 NotifyAlbumDerivedProperties();
+                _ = LoadExtrasAsync(value);
             }
         }
     }
@@ -175,6 +188,7 @@ public partial class AlbumViewModel : BaseViewModel
         SettingsService settingsService,
         WorkProgressService workProgressService,
         PlaylistService playlistService,
+        ExtrasService extrasService,
         ITranslationService translationService,
         IDialogService dialogService,
         INavigationService navigationService,
@@ -189,6 +203,7 @@ public partial class AlbumViewModel : BaseViewModel
         _settingsService = settingsService;
         _workProgressService = workProgressService;
         _playlistService = playlistService;
+        _extrasService = extrasService;
         _translationService = translationService;
         _dialog = dialogService;
         _navigation = navigationService;
@@ -213,6 +228,47 @@ public partial class AlbumViewModel : BaseViewModel
     {
         DiscreetMode.DiscreetStateChanged -= _discreetChangedHandler;
         _workProgressService.ProgressChanged -= _progressChangedHandler;
+        _extrasCts?.Cancel();
+        _extrasCts?.Dispose();
+        _extrasCts = null;
+    }
+
+    private async Task LoadExtrasAsync(WorkMetadata? work)
+    {
+        _extrasCts?.Cancel();
+        _extrasCts?.Dispose();
+        _extrasCts = null;
+        _discoveredExtras = new List<ExtraFileItem>();
+        ExtrasCount = 0;
+
+        if (work == null) return;
+
+        var cts = new CancellationTokenSource();
+        _extrasCts = cts;
+        try
+        {
+            var found = await _extrasService.DiscoverExtrasAsync(work, cts.Token).ConfigureAwait(false);
+            if (cts.IsCancellationRequested || !ReferenceEquals(Album, work)) return;
+            _discoveredExtras = found;
+            MainThread.BeginInvokeOnMainThread(() => ExtrasCount = found.Count);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Discovering extras failed for {Title}", work.Title);
+        }
+    }
+
+    [RelayCommand]
+    private async Task OpenExtrasAsync()
+    {
+        if (Album == null) return;
+        await NavigationGuard.RunAsync(() =>
+            _navigation.GoToAsync(nameof(ExtrasViewerPage), new Dictionary<string, object>
+            {
+                { "Album", Album },
+                { "Extras", _discoveredExtras }
+            }));
     }
 
     private void NotifyAlbumDerivedProperties()

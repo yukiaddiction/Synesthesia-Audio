@@ -128,27 +128,36 @@ public class AlbumPage : ContentPage
             .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.IsCoverMaskedByPolicy))
             .Invoke(b => SemanticProperties.SetDescription(b, "Temporarily reveal or hide cover artwork"));
 
+        var extrasButton = GlassTheme.PillButton("Extras", AppFontSizes.Caption, height: 32)
+            .Bind(Button.TextProperty, nameof(AlbumViewModel.ExtrasButtonText))
+            .Bind(Button.CommandProperty, nameof(AlbumViewModel.OpenExtrasCommand))
+            .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.HasExtras))
+            .Invoke(b => SemanticProperties.SetDescription(b, "Open bundled images, scripts and PDF booklets"));
+        ToolTipProperties.SetText(extrasButton, "View bundled artwork, scripts and PDF booklets");
+
         var actions = new VerticalStackLayout
         {
             Spacing = AppLayout.SpacingExtraLarge,
             Children =
             {
                 playPrimaryButton,
-                new HorizontalStackLayout
+                new FlexLayout
                 {
-                    Spacing = AppLayout.SpacingExtraLarge,
-                    HorizontalOptions = LayoutOptions.Center,
+                    Wrap = FlexWrap.Wrap,
+                    JustifyContent = FlexJustify.Center,
+                    AlignItems = FlexAlignItems.Center,
                     Children =
                     {
-                        new ActivityIndicator { HeightRequest = 20, WidthRequest = 20, IsVisible = false }
+                        new ActivityIndicator { HeightRequest = 20, WidthRequest = 20, IsVisible = false, Margin = new Thickness(4) }
                             .AppThemeBinding(ActivityIndicator.ColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
                             .Bind(ActivityIndicator.IsRunningProperty, nameof(AlbumViewModel.IsBusy))
                             .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.IsBusy)),
-                        fromStartButton,
-                        editButton,
-                        translateButton,
-                        revealCoverButton,
-                        cancelTranslateButton
+                        fromStartButton.Margin(new Thickness(4)),
+                        extrasButton.Margin(new Thickness(4)),
+                        editButton.Margin(new Thickness(4)),
+                        translateButton.Margin(new Thickness(4)),
+                        revealCoverButton.Margin(new Thickness(4)),
+                        cancelTranslateButton.Margin(new Thickness(4))
                     }
                 }
             }

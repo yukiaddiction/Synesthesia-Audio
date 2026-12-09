@@ -92,13 +92,17 @@ public static class MauiProgram
 #if ANDROID
         builder.Services.AddSingleton<IAudioPlatformService, AndroidAudioPlatformService>();
         builder.Services.AddSingleton<INativeAuthService, AndroidNativeAuthService>();
+        builder.Services.AddSingleton<Synesthesia_Audio.Services.IPdfRenderService, AndroidPdfRenderService>();
 #elif WINDOWS
         builder.Services.AddSingleton<IAudioPlatformService, WindowsAudioPlatformService>();
         builder.Services.AddSingleton<INativeAuthService, WindowsNativeAuthService>();
+        builder.Services.AddSingleton<Synesthesia_Audio.Services.IPdfRenderService, WindowsPdfRenderService>();
 #else
         builder.Services.AddSingleton<IAudioPlatformService, DefaultAudioPlatformService>();
         builder.Services.AddSingleton<INativeAuthService, DefaultNativeAuthService>();
+        builder.Services.AddSingleton<Synesthesia_Audio.Services.IPdfRenderService, DefaultPdfRenderService>();
 #endif
+        builder.Services.AddSingleton<ExtrasService>();
         builder.Services.AddSingleton<DiscreetModeService>();
         builder.Services.AddSingleton<AudioService>();
         builder.Services.AddSingleton<PlaybackSessionService>();
@@ -107,12 +111,14 @@ public static class MauiProgram
 
         builder.Services.AddSingleton<MainViewModel>();
         builder.Services.AddTransient<AlbumViewModel>();
+        builder.Services.AddTransient<ExtrasViewerViewModel>();
         builder.Services.AddTransient<PlaylistsViewModel>();
         builder.Services.AddSingleton<SettingsViewModel>();
         builder.Services.AddTransient<LogViewerViewModel>();
 
         builder.Services.AddTransient<MainPage>();
         builder.Services.AddTransient<AlbumPage>();
+        builder.Services.AddTransient<ExtrasViewerPage>();
         builder.Services.AddTransient<PlaylistsPage>();
         builder.Services.AddTransient<TagMappingViewModel>();
         builder.Services.AddTransient<TagMappingPage>();
