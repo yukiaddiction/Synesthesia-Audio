@@ -21,13 +21,20 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
     private readonly ILogger<ExtrasViewerViewModel> _logger;
 
     private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource? _pdfLoadCts;
+    private CancellationTokenSource? _textLoadCts;
+    private CancellationTokenSource? _imageLoadCts;
     private CancellationTokenSource? _renderCts;
+    private CancellationTokenSource? _prefetchCts;
+
+    private readonly PdfPageCache<PdfPageImage> _pdfCache = new(capacity: 5);
+    private string? _initializedAlbumPath;
+    private string _activePdfLocalPath = string.Empty;
     private int _activeImageIndex = -1;
     private string _originalText = string.Empty;
     private string _translatedText = string.Empty;
-    private int _pdfPageIndex;
-    private int _pdfPageCount;
-    private double _pdfZoom = 1.0;
+
+    public event EventHandler? FilePickersChanged;
 
     public ObservableCollection<ExtraFileItem> Images { get; } = new();
     public ObservableCollection<ExtraFileItem> Texts { get; } = new();
@@ -92,9 +99,12 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
     // Text/script reader state
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActiveText))]
+    [NotifyPropertyChangedFor(nameof(TextFileCounterText))]
     private ExtraFileItem? _activeTextItem;
 
     public bool HasActiveText => ActiveTextItem != null;
+    public bool HasMultipleTexts => Texts.Count > 1;
+    public string TextFileCounterText => BuildCounterText(Texts, ActiveTextItem);
 
     [ObservableProperty]
     private string _activeTextTitle = string.Empty;
@@ -120,9 +130,14 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
     // PDF booklet viewer state
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasActivePdf))]
+    [NotifyPropertyChangedFor(nameof(PdfFileCounterText))]
+    [NotifyPropertyChangedFor(nameof(CanGoPreviousPdfPage))]
+    [NotifyPropertyChangedFor(nameof(CanGoNextPdfPage))]
     private ExtraFileItem? _activePdfItem;
 
     public bool HasActivePdf => ActivePdfItem != null;
+    public bool HasMultiplePdfs => Pdfs.Count > 1;
+    public string PdfFileCounterText => BuildCounterText(Pdfs, ActivePdfItem);
 
     [ObservableProperty]
     private ImageSource? _activePdfPageSource;
@@ -131,13 +146,58 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
     private string _activePdfTitle = string.Empty;
 
     [ObservableProperty]
-    private string _pdfPageLabel = string.Empty;
+    [NotifyPropertyChangedFor(nameof(PdfPageNumber))]
+    [NotifyPropertyChangedFor(nameof(PdfPageLabel))]
+    [NotifyPropertyChangedFor(nameof(CanGoPreviousPdfPage))]
+    [NotifyPropertyChangedFor(nameof(CanGoNextPdfPage))]
+    private int _pdfPageIndex;
 
     [ObservableProperty]
-    private string _pdfZoomLabel = "1.0x";
+    [NotifyPropertyChangedFor(nameof(PdfPageNumber))]
+    [NotifyPropertyChangedFor(nameof(PdfPageLabel))]
+    [NotifyPropertyChangedFor(nameof(HasMultiplePdfPages))]
+    [NotifyPropertyChangedFor(nameof(PdfPageSliderMax))]
+    [NotifyPropertyChangedFor(nameof(CanGoPreviousPdfPage))]
+    [NotifyPropertyChangedFor(nameof(CanGoNextPdfPage))]
+    private int _pdfPageCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PdfZoomLabel))]
+    [NotifyPropertyChangedFor(nameof(CanZoomInPdf))]
+    [NotifyPropertyChangedFor(nameof(CanZoomOutPdf))]
+    private double _pdfZoom = PdfReaderState.MinZoom;
+
+    [ObservableProperty]
+    private double _pdfPageAspectRatio = 1.414;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PdfDirectionLabel))]
+    private bool _isPdfRtl;
+
+    [ObservableProperty]
+    private bool _isPdfFullscreen;
+
+    [ObservableProperty]
+    private bool _isPdfFullscreenChromeVisible = true;
 
     [ObservableProperty]
     private bool _isRenderingPdf;
+
+    [ObservableProperty]
+    private string _pdfStatusMessage = string.Empty;
+
+    public int PdfPageNumber => PdfPageCount > 0 ? PdfPageIndex + 1 : 0;
+    public bool HasMultiplePdfPages => PdfPageCount > 1;
+    public double PdfPageSliderMax => Math.Max(2, PdfPageCount);
+    public bool CanGoPreviousPdfPage => HasActivePdf && PdfPageIndex > 0;
+    public bool CanGoNextPdfPage => HasActivePdf && PdfPageCount > 0 && PdfPageIndex < PdfPageCount - 1;
+    public string PdfPageLabel => PdfPageCount > 0
+        ? $"{PdfPageIndex + 1} / {PdfPageCount}"
+        : (string.IsNullOrEmpty(PdfStatusMessage) ? "— / —" : PdfStatusMessage);
+    public string PdfZoomLabel => $"{(int)Math.Round(PdfZoom * 100)}%";
+    public bool CanZoomInPdf => PdfZoom < PdfReaderState.MaxZoom - 0.01;
+    public bool CanZoomOutPdf => PdfZoom > PdfReaderState.MinZoom + 0.01;
+    public string PdfDirectionLabel => IsPdfRtl ? "RTL" : "LTR";
 
     public bool IsInAppPdfSupported => _pdfRenderService.IsSupported;
 
@@ -162,6 +222,20 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
     {
         if (Album == null) return;
 
+        // Avoid wiping collections or resetting the active tab when returning from an external app or resume.
+        var sameAlbumAlreadyLoaded =
+            string.Equals(_initializedAlbumPath, Album.FolderPath, StringComparison.OrdinalIgnoreCase) &&
+            (Images.Count + Texts.Count + Pdfs.Count) > 0 &&
+            InitialExtra == null;
+
+        if (sameAlbumAlreadyLoaded)
+        {
+            FilePickersChanged?.Invoke(this, EventArgs.Empty);
+            if (ActiveTab == 2 && ActivePdfItem != null && ActivePdfPageSource == null && _pdfRenderService.IsSupported)
+                await OpenPdfAsync(ActivePdfItem);
+            return;
+        }
+
         _loadCts?.Cancel();
         _loadCts?.Dispose();
         _loadCts = new CancellationTokenSource();
@@ -175,6 +249,14 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
                 : await _extrasService.DiscoverExtrasAsync(Album, token);
 
             if (token.IsCancellationRequested) return;
+
+            _pdfCache.Clear();
+            _activePdfLocalPath = string.Empty;
+            ActivePdfItem = null;
+            ActivePdfPageSource = null;
+            PdfPageIndex = 0;
+            PdfPageCount = 0;
+            ActiveTextItem = null;
 
             Images.Clear();
             Texts.Clear();
@@ -190,9 +272,16 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
                 }
             }
 
+            _initializedAlbumPath = Album.FolderPath;
+
             OnPropertyChanged(nameof(ImagesTabText));
             OnPropertyChanged(nameof(TextsTabText));
             OnPropertyChanged(nameof(PdfsTabText));
+            OnPropertyChanged(nameof(HasMultiplePdfs));
+            OnPropertyChanged(nameof(HasMultipleTexts));
+            OnPropertyChanged(nameof(PdfFileCounterText));
+            OnPropertyChanged(nameof(TextFileCounterText));
+            FilePickersChanged?.Invoke(this, EventArgs.Empty);
 
             var target = InitialExtra;
             InitialExtra = null;
@@ -219,7 +308,7 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
             {
                 ActiveTab = Images.Count > 0 ? 0 : (Texts.Count > 0 ? 1 : (Pdfs.Count > 0 ? 2 : 0));
 
-                if (Texts.Count > 0 && ActiveTextItem == null)
+                if (Texts.Count > 0 && ActiveTextItem == null && ActiveTab == 1)
                     await OpenTextAsync(Texts[0]);
                 if (Pdfs.Count > 0 && ActivePdfItem == null && ActiveTab == 2)
                     await OpenPdfAsync(Pdfs[0]);
@@ -236,18 +325,26 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
         }
         finally
         {
-            IsBusy = false;
+            if (!token.IsCancellationRequested)
+                IsBusy = false;
         }
     }
 
     public void Cleanup()
     {
-        _loadCts?.Cancel();
-        _loadCts?.Dispose();
-        _loadCts = null;
-        _renderCts?.Cancel();
-        _renderCts?.Dispose();
-        _renderCts = null;
+        CancelAndDispose(ref _loadCts);
+        CancelAndDispose(ref _pdfLoadCts);
+        CancelAndDispose(ref _textLoadCts);
+        CancelAndDispose(ref _imageLoadCts);
+        CancelAndDispose(ref _renderCts);
+        CancelAndDispose(ref _prefetchCts);
+    }
+
+    private static void CancelAndDispose(ref CancellationTokenSource? cts)
+    {
+        cts?.Cancel();
+        cts?.Dispose();
+        cts = null;
     }
 
     [RelayCommand]
@@ -280,6 +377,13 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
 
         return pool.FirstOrDefault(i =>
             string.Equals(i.FilePath, target.FilePath, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string BuildCounterText(ObservableCollection<ExtraFileItem> list, ExtraFileItem? active)
+    {
+        if (list.Count <= 1) return string.Empty;
+        var idx = active != null ? list.IndexOf(active) : -1;
+        return idx >= 0 ? $"{idx + 1}/{list.Count} \u25BE" : $"{list.Count} \u25BE";
     }
 
     private async Task HydrateCloudImageThumbnailsAsync(CancellationToken token)
@@ -324,7 +428,7 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
         catch (OperationCanceledException) { }
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task OpenImageAsync(ExtraFileItem? item)
     {
         if (item == null) return;
@@ -332,7 +436,7 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
         await LoadLightboxImageAsync(item);
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task NextImageAsync()
     {
         if (Images.Count == 0) return;
@@ -340,7 +444,7 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
         await LoadLightboxImageAsync(Images[_activeImageIndex]);
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task PreviousImageAsync()
     {
         if (Images.Count == 0) return;
@@ -360,10 +464,15 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
 
     private async Task LoadLightboxImageAsync(ExtraFileItem item)
     {
+        CancelAndDispose(ref _imageLoadCts);
+        _imageLoadCts = new CancellationTokenSource();
+        var token = _imageLoadCts.Token;
+
         IsBusy = true;
         try
         {
-            var local = await _extrasService.EnsureLocalFileAsync(item);
+            var local = await _extrasService.EnsureLocalFileAsync(item, token);
+            if (token.IsCancellationRequested) return;
             if (string.IsNullOrEmpty(local))
             {
                 await _dialog.AlertAsync("Unavailable", "Image file could not be loaded.", "OK");
@@ -376,6 +485,7 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
             ActiveImageSource = ImageSource.FromFile(local);
             IsLightboxVisible = true;
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Loading extra image failed");
@@ -383,26 +493,45 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
         }
         finally
         {
-            IsBusy = false;
+            if (!token.IsCancellationRequested)
+                IsBusy = false;
         }
     }
 
     [RelayCommand]
+    private async Task ChooseTextFileAsync()
+    {
+        var selected = await ChooseFromListAsync("Select script", Texts, ActiveTextItem);
+        if (selected != null)
+            await OpenTextAsync(selected);
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task OpenTextAsync(ExtraFileItem? item)
     {
         if (item == null) return;
+
+        CancelAndDispose(ref _textLoadCts);
+        _textLoadCts = new CancellationTokenSource();
+        var token = _textLoadCts.Token;
+
+        ActiveTextItem = item;
+        ActiveTextTitle = item.RelativePath;
+        FilePickersChanged?.Invoke(this, EventArgs.Empty);
+
         IsBusy = true;
         try
         {
-            var decoded = await _extrasService.ReadTextAsync(item);
-            ActiveTextItem = item;
-            ActiveTextTitle = item.RelativePath;
+            var decoded = await _extrasService.ReadTextAsync(item, token);
+            if (token.IsCancellationRequested) return;
+
             ActiveTextEncoding = decoded.EncodingName;
             _originalText = decoded.Text;
             _translatedText = string.Empty;
             ShowingTranslatedText = false;
             ActiveTextContent = _originalText;
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Reading extra text file failed");
@@ -410,7 +539,8 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
         }
         finally
         {
-            IsBusy = false;
+            if (!token.IsCancellationRequested)
+                IsBusy = false;
         }
     }
 
@@ -491,73 +621,198 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
     }
 
     [RelayCommand]
+    private async Task ChoosePdfFileAsync()
+    {
+        var selected = await ChooseFromListAsync("Select PDF booklet", Pdfs, ActivePdfItem);
+        if (selected != null)
+            await OpenPdfAsync(selected);
+    }
+
+    private async Task<ExtraFileItem?> ChooseFromListAsync(string title, ObservableCollection<ExtraFileItem> items, ExtraFileItem? active)
+    {
+        if (items.Count <= 1) return null;
+
+        var hasDuplicateNames = items
+            .GroupBy(i => i.FileName, StringComparer.OrdinalIgnoreCase)
+            .Any(g => g.Count() > 1);
+
+        var options = new string[items.Count];
+        for (var i = 0; i < items.Count; i++)
+        {
+            var isCurrent = active != null &&
+                string.Equals(items[i].FilePath, active.FilePath, StringComparison.OrdinalIgnoreCase);
+            var display = hasDuplicateNames ? items[i].RelativePath : items[i].FileName;
+            options[i] = isCurrent ? $"\u2713 {display}" : display;
+        }
+
+        var choice = await _dialog.ChooseAsync(title, "Cancel", options);
+        if (string.IsNullOrEmpty(choice) || string.Equals(choice, "Cancel", StringComparison.Ordinal))
+            return null;
+
+        var idx = Array.IndexOf(options, choice);
+        return idx >= 0 && idx < items.Count ? items[idx] : null;
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task OpenPdfAsync(ExtraFileItem? item)
     {
         if (item == null) return;
+
+        CancelAndDispose(ref _pdfLoadCts);
+        CancelAndDispose(ref _prefetchCts);
+        _pdfLoadCts = new CancellationTokenSource();
+        var token = _pdfLoadCts.Token;
+
+        ActivePdfItem = item;
+        ActivePdfTitle = item.RelativePath;
+        _activePdfLocalPath = string.Empty;
+        PdfPageIndex = 0;
+        PdfPageCount = 0;
+        PdfZoom = PdfReaderState.MinZoom;
+        PdfStatusMessage = "Loading...";
+        OnPropertyChanged(nameof(PdfPageLabel));
+        FilePickersChanged?.Invoke(this, EventArgs.Empty);
+
         IsRenderingPdf = true;
         try
         {
-            var local = await _extrasService.EnsureLocalFileAsync(item);
+            var local = await _extrasService.EnsureLocalFileAsync(item, token);
+            if (token.IsCancellationRequested) return;
             if (string.IsNullOrEmpty(local))
             {
+                PdfStatusMessage = "Unavailable";
+                OnPropertyChanged(nameof(PdfPageLabel));
                 await _dialog.AlertAsync("Unavailable", "PDF file could not be loaded.", "OK");
                 return;
             }
 
-            ActivePdfItem = item;
-            ActivePdfTitle = item.RelativePath;
-            _pdfPageIndex = 0;
-            _pdfZoom = 1.0;
-            PdfZoomLabel = "1.0x";
+            _activePdfLocalPath = local;
 
             if (!_pdfRenderService.IsSupported)
             {
-                PdfPageLabel = "Tap Open Externally to read this PDF";
+                PdfStatusMessage = "Tap Open externally";
+                OnPropertyChanged(nameof(PdfPageLabel));
                 ActivePdfPageSource = null;
                 return;
             }
 
-            await RenderCurrentPdfPageAsync(local);
+            await RenderCurrentPdfPageAsync(local, token);
         }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Opening PDF extra failed");
+            PdfStatusMessage = "Error";
+            OnPropertyChanged(nameof(PdfPageLabel));
             await _dialog.AlertAsync("PDF Error", ex.Message, "OK");
         }
         finally
         {
-            IsRenderingPdf = false;
+            if (!token.IsCancellationRequested)
+                IsRenderingPdf = false;
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task NextPdfPageAsync()
     {
-        if (ActivePdfItem == null || _pdfPageCount <= 0 || _pdfPageIndex >= _pdfPageCount - 1) return;
-        _pdfPageIndex++;
-        await RenderCurrentPdfPageAsync(ActivePdfItem.LocalPath);
+        if (ActivePdfItem == null || PdfPageCount <= 0 || PdfPageIndex >= PdfPageCount - 1) return;
+        PdfPageIndex++;
+        await RenderCurrentPdfPageAsync(GetActivePdfPath());
     }
 
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task PreviousPdfPageAsync()
     {
-        if (ActivePdfItem == null || _pdfPageIndex <= 0) return;
-        _pdfPageIndex--;
-        await RenderCurrentPdfPageAsync(ActivePdfItem.LocalPath);
+        if (ActivePdfItem == null || PdfPageIndex <= 0) return;
+        PdfPageIndex--;
+        await RenderCurrentPdfPageAsync(GetActivePdfPath());
+    }
+
+    public async Task GoToPdfPageAsync(int oneBasedPage)
+    {
+        if (ActivePdfItem == null || PdfPageCount <= 0) return;
+        var targetIndex = PdfReaderState.ClampPageIndex(oneBasedPage - 1, PdfPageCount);
+        if (targetIndex == PdfPageIndex) return;
+        PdfPageIndex = targetIndex;
+        await RenderCurrentPdfPageAsync(GetActivePdfPath());
     }
 
     [RelayCommand]
-    private async Task CyclePdfZoomAsync()
+    private async Task PromptJumpToPdfPageAsync()
+    {
+        if (ActivePdfItem == null || PdfPageCount <= 1) return;
+        var input = await _dialog.PromptAsync(
+            "Go to page",
+            $"Enter a page number (1\u2013{PdfPageCount}):",
+            "Go",
+            "Cancel",
+            (PdfPageIndex + 1).ToString());
+
+        if (string.IsNullOrWhiteSpace(input)) return;
+        if (int.TryParse(input.Trim(), out var page))
+            await GoToPdfPageAsync(page);
+    }
+
+    public async Task HandlePdfSwipeAsync(bool swipedLeft)
+    {
+        if (ActivePdfItem == null || PdfPageCount <= 1 || PdfZoom > 1.05) return;
+        var delta = PdfReaderState.GetSwipePageDelta(swipedLeft, IsPdfRtl);
+        var target = PdfReaderState.ClampPageIndex(PdfPageIndex + delta, PdfPageCount);
+        if (target == PdfPageIndex) return;
+        PdfPageIndex = target;
+        await RenderCurrentPdfPageAsync(GetActivePdfPath());
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task ZoomInPdfAsync() => SetPdfZoomAsync(PdfReaderState.StepZoomIn(PdfZoom));
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task ZoomOutPdfAsync() => SetPdfZoomAsync(PdfReaderState.StepZoomOut(PdfZoom));
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task ResetPdfZoomAsync() => SetPdfZoomAsync(PdfReaderState.MinZoom);
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task ToggleDoubleTapPdfZoomAsync() => SetPdfZoomAsync(PdfReaderState.ToggleDoubleTapZoom(PdfZoom));
+
+    public async Task SetPdfZoomAsync(double targetZoom)
     {
         if (ActivePdfItem == null) return;
-        _pdfZoom = _pdfZoom switch
-        {
-            < 1.3 => 1.5,
-            < 1.8 => 2.0,
-            _ => 1.0
-        };
-        PdfZoomLabel = $"{_pdfZoom:0.0}x";
-        await RenderCurrentPdfPageAsync(ActivePdfItem.LocalPath);
+        var clamped = PdfReaderState.ClampZoom(targetZoom);
+        if (Math.Abs(clamped - PdfZoom) < 0.01) return;
+
+        var oldBucket = PdfReaderState.GetRenderWidthPx(PdfZoom);
+        var newBucket = PdfReaderState.GetRenderWidthPx(clamped);
+        PdfZoom = clamped;
+
+        if (oldBucket != newBucket)
+            await RenderCurrentPdfPageAsync(GetActivePdfPath());
+    }
+
+    [RelayCommand]
+    private void TogglePdfDirection() => IsPdfRtl = !IsPdfRtl;
+
+    [RelayCommand]
+    private void TogglePdfFullscreen()
+    {
+        if (!HasActivePdf) return;
+        IsPdfFullscreen = !IsPdfFullscreen;
+        IsPdfFullscreenChromeVisible = true;
+    }
+
+    [RelayCommand]
+    private void ClosePdfFullscreen()
+    {
+        IsPdfFullscreen = false;
+        IsPdfFullscreenChromeVisible = true;
+    }
+
+    [RelayCommand]
+    private void TogglePdfFullscreenChrome()
+    {
+        if (IsPdfFullscreen)
+            IsPdfFullscreenChromeVisible = !IsPdfFullscreenChromeVisible;
     }
 
     [RelayCommand]
@@ -567,33 +822,99 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
         await OpenExternallyAsync(ActivePdfItem);
     }
 
-    private async Task RenderCurrentPdfPageAsync(string localPath)
+    private string GetActivePdfPath() =>
+        !string.IsNullOrEmpty(_activePdfLocalPath) ? _activePdfLocalPath : (ActivePdfItem?.LocalPath ?? string.Empty);
+
+    private async Task RenderCurrentPdfPageAsync(string localPath, CancellationToken externalToken = default)
     {
         if (string.IsNullOrEmpty(localPath) || !File.Exists(localPath)) return;
 
-        _renderCts?.Cancel();
-        _renderCts?.Dispose();
-        _renderCts = new CancellationTokenSource();
+        CancelAndDispose(ref _renderCts);
+        _renderCts = externalToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(externalToken)
+            : new CancellationTokenSource();
         var token = _renderCts.Token;
+
+        var pageIdx = PdfPageIndex;
+        var widthPx = PdfReaderState.GetRenderWidthPx(PdfZoom);
+        var cacheKey = BuildPdfCacheKey(localPath, pageIdx, widthPx);
+
+        if (_pdfCache.TryGet(cacheKey, out var cached))
+        {
+            ApplyRenderedPage(cached);
+            IsRenderingPdf = false;
+            PrefetchAdjacentPages(localPath, pageIdx, cached.PageCount, widthPx);
+            return;
+        }
 
         IsRenderingPdf = true;
         try
         {
-            var widthPx = (int)Math.Round(1100 * _pdfZoom);
-            var page = await _pdfRenderService.RenderPageAsync(localPath, _pdfPageIndex, widthPx, token);
+            var page = await _pdfRenderService.RenderPageAsync(localPath, pageIdx, widthPx, token);
             if (token.IsCancellationRequested || page == null) return;
 
-            _pdfPageCount = page.PageCount;
-            PdfPageLabel = $"Page {_pdfPageIndex + 1} / {_pdfPageCount}";
-            var bytes = page.PngBytes;
-            ActivePdfPageSource = ImageSource.FromStream(() => new MemoryStream(bytes, writable: false));
+            _pdfCache.Set(cacheKey, page);
+            ApplyRenderedPage(page);
+            PrefetchAdjacentPages(localPath, pageIdx, page.PageCount, widthPx);
         }
         catch (OperationCanceledException) { }
         finally
         {
-            IsRenderingPdf = false;
+            if (!token.IsCancellationRequested)
+                IsRenderingPdf = false;
         }
     }
+
+    private void ApplyRenderedPage(PdfPageImage page)
+    {
+        PdfPageCount = page.PageCount;
+        PdfStatusMessage = string.Empty;
+        if (page.Width > 0 && page.Height > 0)
+            PdfPageAspectRatio = (double)page.Height / page.Width;
+        var bytes = page.PngBytes;
+        ActivePdfPageSource = ImageSource.FromStream(() => new MemoryStream(bytes, writable: false));
+    }
+
+    private void PrefetchAdjacentPages(string localPath, int currentPage, int pageCount, int widthPx)
+    {
+        if (pageCount <= 1) return;
+
+        CancelAndDispose(ref _prefetchCts);
+        _prefetchCts = new CancellationTokenSource();
+        var token = _prefetchCts.Token;
+
+        var candidates = new List<int>(2);
+        if (currentPage + 1 < pageCount) candidates.Add(currentPage + 1);
+        if (currentPage - 1 >= 0) candidates.Add(currentPage - 1);
+
+        _ = Task.Run(async () =>
+        {
+            foreach (var idx in candidates)
+            {
+                if (token.IsCancellationRequested) return;
+                var key = BuildPdfCacheKey(localPath, idx, widthPx);
+                if (_pdfCache.TryGet(key, out _)) continue;
+
+                try
+                {
+                    var rendered = await _pdfRenderService.RenderPageAsync(localPath, idx, widthPx, token).ConfigureAwait(false);
+                    if (rendered != null && !token.IsCancellationRequested)
+                        _pdfCache.Set(key, rendered);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "PDF prefetch skipped for page {Page}", idx);
+                }
+            }
+        }, token);
+    }
+
+    private static string BuildPdfCacheKey(string localPath, int pageIndex, int widthPx) =>
+        $"{localPath}|{pageIndex}|{widthPx}";
 
     private async Task OpenExternallyAsync(ExtraFileItem item)
     {

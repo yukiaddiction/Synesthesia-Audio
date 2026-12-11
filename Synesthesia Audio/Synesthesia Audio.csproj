@@ -63,9 +63,13 @@
 		     2.5.2: patch - wire bundled additional materials and synced subtitles directly into
 		     the library scan & cache (local, WebDAV folder/tree listing, and ETag reuse), add a
 		     dedicated collapsible Additional Materials section on the work page with direct item
-		     opening, fix WebDAV image thumbnail hydration, and auto-reload subtitles on rescan. -->
-		<ApplicationDisplayVersion>2.5.2</ApplicationDisplayVersion>
-		<ApplicationVersion>12</ApplicationVersion>
+		     opening, fix WebDAV image thumbnail hydration, and auto-reload subtitles on rescan.
+		     2.5.3: patch - fix Additional Materials file/item selection across PDF, Scripts, and
+		     Images tabs on Android, preserve viewer state on resume, and overhaul the in-app PDF
+		     reader with real zoom/pinch/swipe/RTL controls, bottom page scrubber, fullscreen mode,
+		     dynamic player reserve, and 5-page LRU caching with adjacent-page prefetch. -->
+		<ApplicationDisplayVersion>2.5.3</ApplicationDisplayVersion>
+		<ApplicationVersion>13</ApplicationVersion>
 
 		<!-- To develop, package, and publish an app to the Microsoft Store, see: https://aka.ms/MauiTemplateUnpackaged -->
 		<WindowsPackageType>None</WindowsPackageType>

@@ -47,9 +47,12 @@ public sealed class WindowsPdfRenderService : IPdfRenderService
 
             using var page = doc.GetPage((uint)pageIndex);
             using var randomStream = new InMemoryRandomAccessStream();
+            var width = Math.Clamp(targetWidthPx, 400, 3200);
+            var aspect = page.Size.Width > 0 ? page.Size.Height / page.Size.Width : 1.414;
+            var height = Math.Max(1, (int)Math.Round(width * aspect));
             var options = new PdfPageRenderOptions
             {
-                DestinationWidth = (uint)Math.Clamp(targetWidthPx, 400, 3200),
+                DestinationWidth = (uint)width,
                 BackgroundColor = Windows.UI.Color.FromArgb(255, 255, 255, 255)
             };
 
@@ -59,7 +62,7 @@ public sealed class WindowsPdfRenderService : IPdfRenderService
             using var netStream = randomStream.AsStreamForRead();
             using var ms = new MemoryStream();
             await netStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
-            return new PdfPageImage(ms.ToArray(), pageIndex, (int)doc.PageCount);
+            return new PdfPageImage(ms.ToArray(), pageIndex, (int)doc.PageCount, width, height);
         }
         catch (OperationCanceledException)
         {

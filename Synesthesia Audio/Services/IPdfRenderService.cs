@@ -1,6 +1,11 @@
 namespace Synesthesia_Audio.Services;
 
-public sealed record PdfPageImage(byte[] PngBytes, int PageIndex, int PageCount);
+public sealed record PdfPageImage(
+    byte[] PngBytes,
+    int PageIndex,
+    int PageCount,
+    int Width = 0,
+    int Height = 0);
 
 /// <summary>
 /// Platform-native in-app PDF page rasterizer (Windows.Data.Pdf on Windows, Android.Graphics.Pdf.PdfRenderer on Android).

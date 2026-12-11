@@ -78,7 +78,7 @@ public sealed class AndroidPdfRenderService : IPdfRenderService
 
                 using var ms = new MemoryStream();
                 bitmap.Compress(Bitmap.CompressFormat.Png!, 90, ms);
-                return new PdfPageImage(ms.ToArray(), pageIndex, count);
+                return new PdfPageImage(ms.ToArray(), pageIndex, count, width, height);
             }, cancellationToken).ConfigureAwait(false);
         }
         catch (System.OperationCanceledException)
