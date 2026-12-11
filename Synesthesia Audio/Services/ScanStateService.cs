@@ -66,6 +66,7 @@ public class ScanStateService : IDisposable
                 ProgressText = _state.ProgressText,
                 WorksFound = _state.WorksFound,
                 TotalFiles = _state.TotalFiles,
+                TotalExtraFiles = _state.TotalExtraFiles,
                 FailedFolderCount = _state.FailedFolderCount,
                 FailedFolders = new List<string>(_state.FailedFolders),
                 ErrorMessage = _state.ErrorMessage,
@@ -97,6 +98,7 @@ public class ScanStateService : IDisposable
         s.ProgressText = text;
         s.WorksFound = 0;
         s.TotalFiles = 0;
+        s.TotalExtraFiles = 0;
         s.FailedFolderCount = 0;
         s.FailedFolders = new List<string>();
         s.ErrorMessage = null;
@@ -111,7 +113,7 @@ public class ScanStateService : IDisposable
         s.ProgressText = text;
     });
 
-    public void MarkCompleted(int works, int files, int failedFolderCount = 0) => Update(s =>
+    public void MarkCompleted(int works, int files, int failedFolderCount = 0, int extraFiles = 0) => Update(s =>
     {
         s.Status = ScanStatus.Completed;
         s.Progress = 1.0;
@@ -122,6 +124,7 @@ public class ScanStateService : IDisposable
         s.FailedFolderCount = failedFolderCount;
         s.WorksFound = works;
         s.TotalFiles = files;
+        s.TotalExtraFiles = extraFiles;
         s.FinishedAt = DateTimeOffset.Now;
     });
 

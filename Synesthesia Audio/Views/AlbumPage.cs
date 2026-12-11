@@ -300,6 +300,7 @@ public class AlbumPage : ContentPage
     private DataTemplate BuildRowSelector(AudioService audioService) => new RowTemplateSelector
     {
         OnToggle = ToggleSection,
+        OnToggleExtras = ToggleExtrasSection,
         PlayCommand = BindingContext,
         AudioService = audioService
     };
@@ -307,18 +308,29 @@ public class AlbumPage : ContentPage
     private sealed class RowTemplateSelector : DataTemplateSelector
     {
         public Action<AlbumRow>? OnToggle { get; init; }
+        public Action<AlbumRow>? OnToggleExtras { get; init; }
         public object? PlayCommand { get; init; }
         public AudioService? AudioService { get; init; }
 
         private DataTemplate? _header;
         private DataTemplate? _track;
+        private DataTemplate? _extrasHeader;
+        private DataTemplate? _extraFile;
 
         protected override DataTemplate OnSelectTemplate(object item, BindableObject container)
         {
             _header ??= new DataTemplate(() => AlbumRowViews.Header(OnToggle!));
             _track ??= new DataTemplate(() => AlbumRowViews.Track(PlayCommand, AudioService!));
+            _extrasHeader ??= new DataTemplate(() => AlbumRowViews.ExtrasHeader(OnToggleExtras!, PlayCommand));
+            _extraFile ??= new DataTemplate(() => AlbumRowViews.ExtraFile(PlayCommand));
 
-            return (item as AlbumRow)?.IsHeader == true ? _header : _track;
+            return (item as AlbumRow)?.Kind switch
+            {
+                AlbumRowKind.SectionHeader => _header,
+                AlbumRowKind.ExtrasSectionHeader => _extrasHeader,
+                AlbumRowKind.ExtraFile => _extraFile,
+                _ => _track
+            };
         }
     }
 
@@ -327,18 +339,29 @@ public class AlbumPage : ContentPage
         _rows.Clear();
         RebuildVariantPills(viewModel);
 
-        if (viewModel.Album?.SubAlbums == null) return;
-
-        foreach (var subAlbum in viewModel.GetVisibleSubAlbums())
+        if (viewModel.Album?.SubAlbums != null)
         {
-            // The main folder (files directly in the work) gets a header too, so it can be collapsed like the rest.
-            _rows.Add(AlbumRow.ForHeader(subAlbum));
+            foreach (var subAlbum in viewModel.GetVisibleSubAlbums())
+            {
+                // The main folder (files directly in the work) gets a header too, so it can be collapsed like the rest.
+                _rows.Add(AlbumRow.ForHeader(subAlbum));
 
-            if (!subAlbum.IsExpanded) continue;
+                if (!subAlbum.IsExpanded) continue;
 
-            var scene = 1;
-            foreach (var track in subAlbum.Tracks)
-                _rows.Add(AlbumRow.ForTrack(track, scene++));
+                var scene = 1;
+                foreach (var track in subAlbum.Tracks)
+                    _rows.Add(AlbumRow.ForTrack(track, scene++));
+            }
+        }
+
+        if (viewModel.DiscoveredExtras.Count > 0)
+        {
+            _rows.Add(AlbumRow.ForExtrasHeader(viewModel.DiscoveredExtras.Count, viewModel.IsExtrasSectionExpanded));
+            if (viewModel.IsExtrasSectionExpanded)
+            {
+                foreach (var extra in viewModel.DiscoveredExtras)
+                    _rows.Add(AlbumRow.ForExtraItem(extra));
+            }
         }
     }
 
@@ -401,6 +424,12 @@ public class AlbumPage : ContentPage
             RebuildRows(viewModel);
     }
 
+    private void OnExtrasChanged(object? sender, EventArgs e)
+    {
+        if (sender is AlbumViewModel viewModel)
+            RebuildRows(viewModel);
+    }
+
     /// <summary>
     /// Builds the rows immediately as well as on change: the album usually arrives through the query property
     /// before the page appears, so waiting for a change alone leaves the list empty.
@@ -411,10 +440,13 @@ public class AlbumPage : ContentPage
 
         if (BindingContext is AlbumViewModel viewModel)
         {
+            viewModel.Activate();
             viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             viewModel.PropertyChanged += OnViewModelPropertyChanged;
             viewModel.VariantSelectionChanged -= OnVariantSelectionChanged;
             viewModel.VariantSelectionChanged += OnVariantSelectionChanged;
+            viewModel.ExtrasChanged -= OnExtrasChanged;
+            viewModel.ExtrasChanged += OnExtrasChanged;
             RebuildRows(viewModel);
         }
     }
@@ -425,6 +457,7 @@ public class AlbumPage : ContentPage
         {
             viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             viewModel.VariantSelectionChanged -= OnVariantSelectionChanged;
+            viewModel.ExtrasChanged -= OnExtrasChanged;
             viewModel.Cleanup();
         }
 
@@ -461,7 +494,37 @@ public class AlbumPage : ContentPage
         else
         {
             var removeAt = headerIndex + 1;
-            while (removeAt < _rows.Count && !_rows[removeAt].IsHeader)
+            while (removeAt < _rows.Count && _rows[removeAt].Kind == AlbumRowKind.Track)
+                _rows.RemoveAt(removeAt);
+        }
+    }
+
+    private void ToggleExtrasSection(AlbumRow row)
+    {
+        if (BindingContext is not AlbumViewModel viewModel) return;
+
+        var headerIndex = _rows.IndexOf(row);
+        var expand = !viewModel.IsExtrasSectionExpanded;
+        viewModel.IsExtrasSectionExpanded = expand;
+
+        if (headerIndex < 0)
+        {
+            RebuildRows(viewModel);
+            return;
+        }
+
+        _rows[headerIndex] = AlbumRow.ForExtrasHeader(viewModel.DiscoveredExtras.Count, expand);
+
+        if (expand)
+        {
+            var insertAt = headerIndex + 1;
+            foreach (var extra in viewModel.DiscoveredExtras)
+                _rows.Insert(insertAt++, AlbumRow.ForExtraItem(extra));
+        }
+        else
+        {
+            var removeAt = headerIndex + 1;
+            while (removeAt < _rows.Count && _rows[removeAt].Kind == AlbumRowKind.ExtraFile)
                 _rows.RemoveAt(removeAt);
         }
     }

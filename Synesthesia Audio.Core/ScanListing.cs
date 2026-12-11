@@ -36,6 +36,8 @@ public sealed class ScanListingResult
 {
     public List<string> AudioFiles { get; } = new();
 
+    public List<string> ExtraFiles { get; } = new();
+
     public List<string> FailedPaths { get; } = new();
 
     public bool RootFailed { get; set; }
@@ -70,7 +72,9 @@ public static class ScanListing
         CancellationToken cancellationToken = default,
         int maxParallelism = 4,
         Func<ScanEntry, IReadOnlyList<string>?>? reuseSubtree = null,
-        TimeSpan? retryDelay = null)
+        TimeSpan? retryDelay = null,
+        Func<string, bool>? isExtraFile = null,
+        Func<ScanEntry, IReadOnlyList<string>?>? reuseSubtreeExtras = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(isAudioFile);
@@ -95,7 +99,7 @@ public static class ScanListing
             if (tree != null)
             {
                 result.UsedTreeListing = true;
-                AddTree(result, tree, rootPath, isAudioFile, isIgnoredPath);
+                AddTree(result, tree, rootPath, isAudioFile, isIgnoredPath, isExtraFile);
                 onAudioFileCount?.Invoke(result.AudioFiles.Count);
                 return result;
             }
@@ -141,6 +145,8 @@ public static class ScanListing
                         if (known != null)
                         {
                             result.AudioFiles.AddRange(known);
+                            var knownExtras = reuseSubtreeExtras?.Invoke(entry);
+                            if (knownExtras != null) result.ExtraFiles.AddRange(knownExtras);
                             result.ReusedFolders++;
                             continue;
                         }
@@ -150,6 +156,10 @@ public static class ScanListing
                     else if (isAudioFile(entry.Path))
                     {
                         result.AudioFiles.Add(entry.Path);
+                    }
+                    else if (isExtraFile != null && isExtraFile(entry.Path))
+                    {
+                        result.ExtraFiles.Add(entry.Path);
                     }
                 }
             }
@@ -193,7 +203,8 @@ public static class ScanListing
         IReadOnlyList<ScanEntry> tree,
         string rootPath,
         Func<string, bool> isAudioFile,
-        Func<string, bool>? isIgnoredPath)
+        Func<string, bool>? isIgnoredPath,
+        Func<string, bool>? isExtraFile)
     {
         var root = NormalizePath(rootPath);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -213,7 +224,64 @@ public static class ScanListing
             {
                 result.AudioFiles.Add(entry.Path);
             }
+            else if (isExtraFile != null && isExtraFile(entry.Path))
+            {
+                result.ExtraFiles.Add(entry.Path);
+            }
         }
+    }
+
+    /// <summary>
+    /// Assigns each extra file to the deepest resolved audio work folder that contains it.
+    /// Files outside every resolved work folder are ignored so stray files never invent empty works.
+    /// </summary>
+    public static Dictionary<string, List<string>> AssignFilesToWorks(
+        IEnumerable<string> extraFiles,
+        IEnumerable<string> workFolders)
+    {
+        var assigned = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        if (extraFiles == null || workFolders == null) return assigned;
+
+        var orderedWorks = workFolders
+            .Where(w => !string.IsNullOrWhiteSpace(w))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(w => NormalizePath(w).Length)
+            .ToList();
+
+        if (orderedWorks.Count == 0) return assigned;
+
+        foreach (var file in extraFiles.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(file)) continue;
+
+            string? owner = null;
+            foreach (var work in orderedWorks)
+            {
+                if (IsUnderOrEqual(file, work))
+                {
+                    owner = work;
+                    break;
+                }
+            }
+
+            if (owner == null) continue;
+
+            if (!assigned.TryGetValue(owner, out var list))
+            {
+                list = new List<string>();
+                assigned[owner] = list;
+            }
+            list.Add(file);
+        }
+
+        foreach (var (workPath, list) in assigned)
+        {
+            list.Sort((a, b) => ExtrasClassifier.CompareDisplayOrder(
+                ExtrasClassifier.GetRelativeDisplayName(a, workPath),
+                ExtrasClassifier.GetRelativeDisplayName(b, workPath)));
+        }
+
+        return assigned;
     }
 
     private static bool HasIgnoredSegment(string path, string root, Func<string, bool> isIgnoredPath)

@@ -135,4 +135,76 @@ public sealed class ScanListingTests
         Assert.True(ScanListing.IsUnderOrEqual(@"C:\Music\A", @"C:\Music\A"));
         Assert.False(ScanListing.IsUnderOrEqual(@"C:\Music\AB\01.mp3", @"C:\Music\A"));
     }
+
+    [Fact]
+    public async Task Collects_extra_files_alongside_audio_and_skips_system_files()
+    {
+        var source = new FakeFileSource()
+            .WithDirectory("/music",
+                new ScanEntry("/music/RJ000001", true),
+                new ScanEntry("/music/__MACOSX", true))
+            .WithDirectory("/music/RJ000001",
+                new ScanEntry("/music/RJ000001/01.mp3", false),
+                new ScanEntry("/music/RJ000001/01.lrc", false),
+                new ScanEntry("/music/RJ000001/booklet.pdf", false),
+                new ScanEntry("/music/RJ000001/Bonus", true),
+                new ScanEntry("/music/RJ000001/._art.png", false))
+            .WithDirectory("/music/RJ000001/Bonus",
+                new ScanEntry("/music/RJ000001/Bonus/art_01.png", false),
+                new ScanEntry("/music/RJ000001/Bonus/synesthesia.json", false))
+            .WithDirectory("/music/__MACOSX",
+                new ScanEntry("/music/__MACOSX/ignored.txt", false));
+
+        var listing = await ScanListing.CollectAudioFilesAsync(
+            source,
+            "/music",
+            IsAudio,
+            IsSystem,
+            isExtraFile: path => ExtrasClassifier.Classify(path) != ExtraFileKind.None);
+
+        Assert.Equal(new[] { "/music/RJ000001/01.mp3" }, listing.AudioFiles);
+        Assert.Equal(
+            new[]
+            {
+                "/music/RJ000001/01.lrc",
+                "/music/RJ000001/Bonus/art_01.png",
+                "/music/RJ000001/booklet.pdf"
+            },
+            listing.ExtraFiles.OrderBy(p => p, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void AssignFilesToWorks_attaches_extras_to_deepest_work_and_ignores_strays()
+    {
+        var works = new[]
+        {
+            "/music/RJ000001",
+            "/music/RJ000001/NestedWork",
+            "/music/RJ000002"
+        };
+
+        var extras = new[]
+        {
+            "/music/README.txt",
+            "/music/RJ000001/page10.png",
+            "/music/RJ000001/page2.png",
+            "/music/RJ000001/Subtitles/01.srt",
+            "/music/RJ000001/NestedWork/script.txt",
+            "/music/RJ000002/booklet.pdf"
+        };
+
+        var assigned = ScanListing.AssignFilesToWorks(extras, works);
+
+        Assert.Equal(3, assigned.Count);
+        Assert.Equal(
+            new[]
+            {
+                "/music/RJ000001/page2.png",
+                "/music/RJ000001/page10.png",
+                "/music/RJ000001/Subtitles/01.srt"
+            },
+            assigned["/music/RJ000001"]);
+        Assert.Equal(new[] { "/music/RJ000001/NestedWork/script.txt" }, assigned["/music/RJ000001/NestedWork"]);
+        Assert.Equal(new[] { "/music/RJ000002/booklet.pdf" }, assigned["/music/RJ000002"]);
+    }
 }

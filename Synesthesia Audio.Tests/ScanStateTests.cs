@@ -77,6 +77,7 @@ public class ScanStateTests
             Progress = 1.0,
             WorksFound = 25,
             TotalFiles = 300,
+            TotalExtraFiles = 42,
             StartedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
             FinishedAt = DateTimeOffset.UtcNow
         };
@@ -88,6 +89,7 @@ public class ScanStateTests
         Assert.Equal(ScanStatus.Completed, restored!.Status);
         Assert.Equal(25, restored.WorksFound);
         Assert.Equal(300, restored.TotalFiles);
+        Assert.Equal(42, restored.TotalExtraFiles);
         Assert.False(restored.IsRunning);
     }
 

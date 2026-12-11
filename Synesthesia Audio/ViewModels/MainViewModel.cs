@@ -459,8 +459,7 @@ public partial class MainViewModel : BaseViewModel, IDisposable
             if (!state.AlertShown)
             {
                 _scanStateService.MarkAlertShown();
-                await _dialog.AlertAsync("Scan Complete",
-                    $"Found {state.WorksFound} works ({state.TotalFiles} audio files).", "OK");
+                await _dialog.AlertAsync("Scan Complete", FormatScanCompleteMessage(state), "OK");
             }
         }
     }
@@ -597,10 +596,14 @@ public partial class MainViewModel : BaseViewModel, IDisposable
         }
         else if (state.Status == ScanStatus.Completed)
         {
-            _ = _dialog.AlertAsync("Scan Complete",
-                $"Found {state.WorksFound} works ({state.TotalFiles} audio files).", "OK");
+            _ = _dialog.AlertAsync("Scan Complete", FormatScanCompleteMessage(state), "OK");
         }
     }
+
+    private static string FormatScanCompleteMessage(ScanState state) =>
+        state.TotalExtraFiles > 0
+            ? $"Found {state.WorksFound} works ({state.TotalFiles} audio files, {state.TotalExtraFiles} additional materials)."
+            : $"Found {state.WorksFound} works ({state.TotalFiles} audio files).";
 
     private void ReloadFromCache()
     {
@@ -877,6 +880,21 @@ public partial class MainViewModel : BaseViewModel, IDisposable
         // A double tap also fires the single-tap handler; the guard stops two album pages being pushed.
         await NavigationGuard.RunAsync(() =>
             _navigation.GoToAsync(nameof(AlbumPage), new Dictionary<string, object> { { "Album", album } }));
+    }
+
+    [RelayCommand]
+    private async Task OpenExtrasAsync(WorkMetadata? album)
+    {
+        if (album == null) return;
+
+        if (album.IsNsfw && DiscreetMode.IsR18LockedNow)
+        {
+            if (!await DiscreetMode.EnsureR18UnlockedAsync("Authenticate to open this R-18 work's extras"))
+                return;
+        }
+
+        await NavigationGuard.RunAsync(() =>
+            _navigation.GoToAsync(nameof(ExtrasViewerPage), new Dictionary<string, object> { { "Album", album } }));
     }
 
     [RelayCommand]

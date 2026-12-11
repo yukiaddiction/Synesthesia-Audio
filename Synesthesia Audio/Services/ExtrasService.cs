@@ -32,10 +32,50 @@ public sealed class ExtrasService
         _cacheDir = Path.Combine(FileSystem.CacheDirectory, "extras_cache");
     }
 
-    public async Task<List<ExtraFileItem>> DiscoverExtrasAsync(WorkMetadata work, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Builds <see cref="ExtraFileItem"/> entries synchronously from scan-indexed <see cref="WorkMetadata.ExtraFiles"/>
+    /// without disk or WebDAV I/O.
+    /// </summary>
+    public List<ExtraFileItem> GetIndexedExtras(WorkMetadata? work)
+    {
+        if (work == null || !work.ExtrasScanned || work.ExtraFiles == null || work.ExtraFiles.Count == 0)
+            return new List<ExtraFileItem>();
+
+        var isCloud = StorageTypes.IsWebDav(_settingsService.CurrentSettings.StorageType);
+        var items = new List<ExtraFileItem>(work.ExtraFiles.Count);
+
+        foreach (var path in work.ExtraFiles)
+        {
+            if (AppConstants.IsSystemFileOrDir(path)) continue;
+            var kind = ExtrasClassifier.Classify(path);
+            if (kind == ExtraFileKind.None) continue;
+
+            var fileName = isCloud ? WorkGrouper.GetRemoteFileName(path) : Path.GetFileName(path);
+            var localPath = !isCloud ? path : TryGetExistingCachedPath(path, fileName, kind);
+
+            items.Add(new ExtraFileItem
+            {
+                FilePath = path,
+                LocalPath = localPath,
+                FileName = fileName,
+                RelativePath = ExtrasClassifier.GetRelativeDisplayName(path, work.FolderPath),
+                Kind = kind,
+                IsCloud = isCloud,
+                IsNsfw = work.IsNsfw
+            });
+        }
+
+        items.Sort((a, b) => ExtrasClassifier.CompareDisplayOrder(a.RelativePath, b.RelativePath));
+        return items;
+    }
+
+    public async Task<List<ExtraFileItem>> DiscoverExtrasAsync(WorkMetadata work, CancellationToken cancellationToken = default, bool forceRefresh = false)
     {
         if (work == null || string.IsNullOrEmpty(work.FolderPath))
             return new List<ExtraFileItem>();
+
+        if (!forceRefresh && work.ExtrasScanned)
+            return GetIndexedExtras(work);
 
         var isCloud = StorageTypes.IsWebDav(_settingsService.CurrentSettings.StorageType);
         var items = isCloud
@@ -43,6 +83,8 @@ public sealed class ExtrasService
             : await Task.Run(() => DiscoverLocal(work, cancellationToken), cancellationToken).ConfigureAwait(false);
 
         items.Sort((a, b) => ExtrasClassifier.CompareDisplayOrder(a.RelativePath, b.RelativePath));
+        work.ExtraFiles = items.Select(i => i.FilePath).ToList();
+        work.ExtrasScanned = true;
         return items;
     }
 
@@ -129,10 +171,12 @@ public sealed class ExtrasService
                     var kind = ExtrasClassifier.Classify(entry.Path);
                     if (kind == ExtraFileKind.None) continue;
 
+                    var fileName = WorkGrouper.GetRemoteFileName(entry.Path);
                     results.Add(new ExtraFileItem
                     {
                         FilePath = entry.Path,
-                        FileName = WorkGrouper.GetRemoteFileName(entry.Path),
+                        LocalPath = TryGetExistingCachedPath(entry.Path, fileName, kind),
+                        FileName = fileName,
                         RelativePath = ExtrasClassifier.GetRelativeDisplayName(entry.Path, work.FolderPath),
                         Kind = kind,
                         IsCloud = true,
@@ -193,14 +237,11 @@ public sealed class ExtrasService
         Directory.CreateDirectory(_cacheDir);
         PruneCacheIfNeeded();
 
-        var ext = Path.GetExtension(item.FileName);
-        if (string.IsNullOrEmpty(ext)) ext = item.Kind == ExtraFileKind.Pdf ? ".pdf" : ".bin";
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(item.FilePath)))[..24];
-        var cachedPath = Path.Combine(_cacheDir, $"{hash}{ext}");
+        var cachedPath = GetCacheFilePath(item.FilePath, item.FileName, item.Kind);
 
         if (File.Exists(cachedPath) && new FileInfo(cachedPath).Length > 0)
         {
-            item.LocalPath = cachedPath;
+            SetLocalPathOnUiThread(item, cachedPath);
             return cachedPath;
         }
 
@@ -223,7 +264,7 @@ public sealed class ExtrasService
             }
 
             File.Move(tempPath, cachedPath, overwrite: true);
-            item.LocalPath = cachedPath;
+            SetLocalPathOnUiThread(item, cachedPath);
             return cachedPath;
         }
         catch
@@ -231,6 +272,35 @@ public sealed class ExtrasService
             try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
             throw;
         }
+    }
+
+    private static void SetLocalPathOnUiThread(ExtraFileItem item, string path)
+    {
+        if (string.Equals(item.LocalPath, path, StringComparison.Ordinal)) return;
+        if (MainThread.IsMainThread)
+            item.LocalPath = path;
+        else
+            MainThread.BeginInvokeOnMainThread(() => item.LocalPath = path);
+    }
+
+    private string GetCacheFilePath(string remotePath, string fileName, ExtraFileKind kind)
+    {
+        var ext = Path.GetExtension(fileName);
+        if (string.IsNullOrEmpty(ext)) ext = kind == ExtraFileKind.Pdf ? ".pdf" : ".bin";
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(remotePath)))[..24];
+        return Path.Combine(_cacheDir, $"{hash}{ext}");
+    }
+
+    private string TryGetExistingCachedPath(string remotePath, string fileName, ExtraFileKind kind)
+    {
+        try
+        {
+            var cachedPath = GetCacheFilePath(remotePath, fileName, kind);
+            if (File.Exists(cachedPath) && new FileInfo(cachedPath).Length > 0)
+                return cachedPath;
+        }
+        catch { }
+        return string.Empty;
     }
 
     private static async Task<byte[]> ReadBoundedBytesAsync(Stream stream, long maxBytes, CancellationToken ct)

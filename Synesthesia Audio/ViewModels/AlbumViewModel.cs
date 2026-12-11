@@ -33,9 +33,15 @@ public partial class AlbumViewModel : BaseViewModel
     private bool _showAllFolders;
 
     public event EventHandler? VariantSelectionChanged;
+    public event EventHandler? ExtrasChanged;
 
     private List<ExtraFileItem> _discoveredExtras = new();
     private CancellationTokenSource? _extrasCts;
+    private bool _eventsAttached;
+
+    public IReadOnlyList<ExtraFileItem> DiscoveredExtras => _discoveredExtras;
+
+    public bool IsExtrasSectionExpanded { get; set; } = true;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasExtras))]
@@ -54,9 +60,10 @@ public partial class AlbumViewModel : BaseViewModel
             if (SetProperty(ref _album, value))
             {
                 IsCoverRevealed = false;
+                IsExtrasSectionExpanded = true;
                 InitializeVariants();
                 NotifyAlbumDerivedProperties();
-                _ = LoadExtrasAsync(value);
+                LoadExtrasForAlbum(value);
             }
         }
     }
@@ -217,20 +224,75 @@ public partial class AlbumViewModel : BaseViewModel
                 MainThread.BeginInvokeOnMainThread(NotifyProgressProperties);
         };
 
-        DiscreetMode.DiscreetStateChanged += _discreetChangedHandler;
-        _workProgressService.ProgressChanged += _progressChangedHandler;
+        AttachEvents();
     }
 
     private readonly EventHandler _discreetChangedHandler;
     private readonly EventHandler<string> _progressChangedHandler;
 
+    public void Activate()
+    {
+        AttachEvents();
+        if (Album != null && _discoveredExtras.Count == 0)
+        {
+            if (Album.ExtrasScanned)
+                ApplyIndexedExtras(Album);
+            else
+                _ = LoadExtrasAsync(Album);
+        }
+    }
+
+    private void AttachEvents()
+    {
+        if (_eventsAttached) return;
+        DiscreetMode.DiscreetStateChanged += _discreetChangedHandler;
+        _workProgressService.ProgressChanged += _progressChangedHandler;
+        _eventsAttached = true;
+    }
+
     public void Cleanup()
     {
-        DiscreetMode.DiscreetStateChanged -= _discreetChangedHandler;
-        _workProgressService.ProgressChanged -= _progressChangedHandler;
+        if (_eventsAttached)
+        {
+            DiscreetMode.DiscreetStateChanged -= _discreetChangedHandler;
+            _workProgressService.ProgressChanged -= _progressChangedHandler;
+            _eventsAttached = false;
+        }
         _extrasCts?.Cancel();
         _extrasCts?.Dispose();
         _extrasCts = null;
+    }
+
+    private void LoadExtrasForAlbum(WorkMetadata? work)
+    {
+        _extrasCts?.Cancel();
+        _extrasCts?.Dispose();
+        _extrasCts = null;
+
+        if (work == null)
+        {
+            _discoveredExtras = new List<ExtraFileItem>();
+            ExtrasCount = 0;
+            ExtrasChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        if (work.ExtrasScanned)
+        {
+            ApplyIndexedExtras(work);
+            return;
+        }
+
+        _discoveredExtras = new List<ExtraFileItem>();
+        ExtrasCount = 0;
+        _ = LoadExtrasAsync(work);
+    }
+
+    private void ApplyIndexedExtras(WorkMetadata work)
+    {
+        _discoveredExtras = _extrasService.GetIndexedExtras(work);
+        ExtrasCount = _discoveredExtras.Count;
+        ExtrasChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private async Task LoadExtrasAsync(WorkMetadata? work)
@@ -250,7 +312,11 @@ public partial class AlbumViewModel : BaseViewModel
             var found = await _extrasService.DiscoverExtrasAsync(work, cts.Token).ConfigureAwait(false);
             if (cts.IsCancellationRequested || !ReferenceEquals(Album, work)) return;
             _discoveredExtras = found;
-            MainThread.BeginInvokeOnMainThread(() => ExtrasCount = found.Count);
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                ExtrasCount = found.Count;
+                ExtrasChanged?.Invoke(this, EventArgs.Empty);
+            });
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -268,6 +334,19 @@ public partial class AlbumViewModel : BaseViewModel
             {
                 { "Album", Album },
                 { "Extras", _discoveredExtras }
+            }));
+    }
+
+    [RelayCommand]
+    private async Task OpenExtraItemAsync(ExtraFileItem? item)
+    {
+        if (Album == null || item == null) return;
+        await NavigationGuard.RunAsync(() =>
+            _navigation.GoToAsync(nameof(ExtrasViewerPage), new Dictionary<string, object>
+            {
+                { "Album", Album },
+                { "Extras", _discoveredExtras },
+                { "SelectedExtra", item }
             }));
     }
 

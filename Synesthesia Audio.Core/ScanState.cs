@@ -16,6 +16,7 @@ public class ScanState
     public string ProgressText { get; set; } = string.Empty;
     public int WorksFound { get; set; }
     public int TotalFiles { get; set; }
+    public int TotalExtraFiles { get; set; }
     public int FailedFolderCount { get; set; }
     public List<string> FailedFolders { get; set; } = new();
     public string? ErrorMessage { get; set; }

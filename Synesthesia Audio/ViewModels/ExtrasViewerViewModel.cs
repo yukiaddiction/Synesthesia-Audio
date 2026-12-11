@@ -10,6 +10,7 @@ namespace Synesthesia_Audio.ViewModels;
 
 [QueryProperty(nameof(Album), "Album")]
 [QueryProperty(nameof(PreloadedExtras), "Extras")]
+[QueryProperty(nameof(InitialExtra), "SelectedExtra")]
 public sealed partial class ExtrasViewerViewModel : BaseViewModel
 {
     private readonly ExtrasService _extrasService;
@@ -48,6 +49,8 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
     }
 
     public List<ExtraFileItem>? PreloadedExtras { get; set; }
+
+    public ExtraFileItem? InitialExtra { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsImagesTabActive))]
@@ -191,12 +194,39 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
             OnPropertyChanged(nameof(TextsTabText));
             OnPropertyChanged(nameof(PdfsTabText));
 
-            ActiveTab = Images.Count > 0 ? 0 : (Texts.Count > 0 ? 1 : (Pdfs.Count > 0 ? 2 : 0));
+            var target = InitialExtra;
+            InitialExtra = null;
+            var matched = target != null ? FindLoadedMatch(target) : null;
 
-            if (Texts.Count > 0 && ActiveTextItem == null)
-                await OpenTextAsync(Texts[0]);
-            if (Pdfs.Count > 0 && ActivePdfItem == null && ActiveTab == 2)
-                await OpenPdfAsync(Pdfs[0]);
+            if (matched != null)
+            {
+                ActiveTab = matched.Kind switch
+                {
+                    ExtraFileKind.Image => 0,
+                    ExtraFileKind.Text => 1,
+                    ExtraFileKind.Pdf => 2,
+                    _ => 0
+                };
+
+                if (matched.Kind == ExtraFileKind.Image)
+                    await OpenImageAsync(matched);
+                else if (matched.Kind == ExtraFileKind.Text)
+                    await OpenTextAsync(matched);
+                else if (matched.Kind == ExtraFileKind.Pdf)
+                    await OpenPdfAsync(matched);
+            }
+            else
+            {
+                ActiveTab = Images.Count > 0 ? 0 : (Texts.Count > 0 ? 1 : (Pdfs.Count > 0 ? 2 : 0));
+
+                if (Texts.Count > 0 && ActiveTextItem == null)
+                    await OpenTextAsync(Texts[0]);
+                if (Pdfs.Count > 0 && ActivePdfItem == null && ActiveTab == 2)
+                    await OpenPdfAsync(Pdfs[0]);
+            }
+
+            if (!IsContentMasked)
+                _ = HydrateCloudImageThumbnailsAsync(token);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -231,7 +261,68 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
     }
 
     [RelayCommand]
-    private void ToggleReveal() => IsRevealed = !IsRevealed;
+    private void ToggleReveal()
+    {
+        IsRevealed = !IsRevealed;
+        if (!IsContentMasked)
+            _ = HydrateCloudImageThumbnailsAsync(_loadCts?.Token ?? CancellationToken.None);
+    }
+
+    private ExtraFileItem? FindLoadedMatch(ExtraFileItem target)
+    {
+        IEnumerable<ExtraFileItem> pool = target.Kind switch
+        {
+            ExtraFileKind.Image => Images,
+            ExtraFileKind.Text => Texts,
+            ExtraFileKind.Pdf => Pdfs,
+            _ => Images.Concat(Texts).Concat(Pdfs)
+        };
+
+        return pool.FirstOrDefault(i =>
+            string.Equals(i.FilePath, target.FilePath, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async Task HydrateCloudImageThumbnailsAsync(CancellationToken token)
+    {
+        var pending = Images.Where(i => i.IsCloud && string.IsNullOrEmpty(i.LocalPath)).ToList();
+        if (pending.Count == 0) return;
+
+        using var gate = new SemaphoreSlim(3);
+        var tasks = pending.Select(async item =>
+        {
+            try
+            {
+                await gate.WaitAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            try
+            {
+                if (token.IsCancellationRequested || !string.IsNullOrEmpty(item.LocalPath)) return;
+                var local = await _extrasService.EnsureLocalFileAsync(item, token).ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(local))
+                    MainThread.BeginInvokeOnMainThread(() => item.LocalPath = local);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Hydrating cloud extra thumbnail failed for {File}", item.FileName);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+
+        try
+        {
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+    }
 
     [RelayCommand]
     private async Task OpenImageAsync(ExtraFileItem? item)

@@ -1,8 +1,9 @@
+using CommunityToolkit.Mvvm.ComponentModel;
 using Synesthesia_Audio.Core;
 
 namespace Synesthesia_Audio.Models;
 
-public sealed class ExtraFileItem
+public sealed partial class ExtraFileItem : ObservableObject
 {
     public string FilePath { get; init; } = string.Empty;
     public string FileName { get; init; } = string.Empty;
@@ -12,7 +13,8 @@ public sealed class ExtraFileItem
     public bool IsNsfw { get; init; }
 
     /// <summary>Resolved local file path once downloaded (for cloud items) or the original path (for local items).</summary>
-    public string LocalPath { get; set; } = string.Empty;
+    [ObservableProperty]
+    private string _localPath = string.Empty;
 
     public string BadgeText => Kind switch
     {

@@ -182,4 +182,151 @@ public static class AlbumRowViews
 
         return row;
     }
+
+    public static View ExtrasHeader(Action<AlbumRow> onToggle, object? viewModel)
+    {
+        var title = new Label
+        {
+            FontSize = AppFontSizes.Overline,
+            FontAttributes = AppFonts.Bold,
+            CharacterSpacing = 1.4,
+            VerticalOptions = LayoutOptions.Center
+        }
+            .Column(0)
+            .Bind(Label.TextProperty, nameof(AlbumRow.Title))
+            .AppThemeBinding(Label.TextColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
+
+        var count = new Label { FontSize = AppFontSizes.Caption, VerticalOptions = LayoutOptions.Center }
+            .Column(1)
+            .Bind(Label.TextProperty, nameof(AlbumRow.TrackCount))
+            .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
+
+        var viewAll = GlassTheme.PillButton("View all", AppFontSizes.Overline, height: 24)
+            .Column(2)
+            .Invoke(b =>
+            {
+                b.SetBinding(Button.CommandProperty, new Binding(nameof(AlbumViewModel.OpenExtrasCommand), source: viewModel));
+                ToolTipProperties.SetText(b, "Open all additional materials in viewer");
+                SemanticProperties.SetDescription(b, "Open all additional materials");
+            });
+
+        var arrow = new Label
+        {
+            FontSize = AppFontSizes.PathLabel,
+            VerticalOptions = LayoutOptions.Center,
+            Margin = new Thickness(4, 0, 0, 0)
+        }
+            .Column(3)
+            .Bind(Label.TextProperty, nameof(AlbumRow.Arrow))
+            .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
+
+        var header = new Grid
+        {
+            Margin = new Thickness(0, 14, 0, 0),
+            Padding = AppLayout.PathHeaderPadding,
+            ColumnDefinitions = Columns.Define(Star, Auto, Auto, Auto),
+            ColumnSpacing = 8,
+            Children = { title, count, viewAll, arrow }
+        }
+        .AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.GlassFillSoftLight, AppColors.GlassFillSoftDark);
+
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (sender, _) =>
+        {
+            if ((sender as BindableObject)?.BindingContext is AlbumRow row)
+                onToggle(row);
+        };
+        header.GestureRecognizers.Add(tap);
+
+        header.SetBinding(SemanticProperties.DescriptionProperty, new Binding(nameof(AlbumRow.Title)));
+        SemanticProperties.SetHint(header, "Double tap to expand or collapse additional materials");
+
+        return header;
+    }
+
+    public static View ExtraFile(object? viewModel)
+    {
+        var openTap = new TapGestureRecognizer();
+        openTap.SetBinding(TapGestureRecognizer.CommandProperty, new Binding(nameof(AlbumViewModel.OpenExtraItemCommand), source: viewModel));
+        openTap.SetBinding(TapGestureRecognizer.CommandParameterProperty, nameof(AlbumRow.ExtraItem));
+
+        var badgeLabel = new Label
+        {
+            FontSize = AppFontSizes.Overline,
+            FontAttributes = AppFonts.Bold,
+            CharacterSpacing = 0.4,
+            HorizontalTextAlignment = TextAlignment.Center,
+            VerticalTextAlignment = TextAlignment.Center
+        }
+        .Bind(Label.TextProperty, nameof(AlbumRow.BadgeText))
+        .AppThemeBinding(Label.TextColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
+
+        var badge = new Border
+        {
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+            StrokeThickness = 0,
+            MinimumWidthRequest = 42,
+            HeightRequest = 28,
+            Padding = new Thickness(6, 2),
+            VerticalOptions = LayoutOptions.Center,
+            Content = badgeLabel
+        }.GlassSoft();
+
+        var titleLabel = new Label
+        {
+            FontSize = AppFontSizes.Body,
+            LineBreakMode = LineBreakMode.TailTruncation,
+            MaxLines = 1
+        }
+        .Bind(Label.TextProperty, nameof(AlbumRow.Title))
+        .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
+
+        var detailLabel = new Label
+        {
+            FontSize = AppFontSizes.Caption,
+            LineBreakMode = LineBreakMode.TailTruncation,
+            MaxLines = 1
+        }
+        .Bind(Label.TextProperty, nameof(AlbumRow.DetailText))
+        .Bind(VisualElement.IsVisibleProperty, nameof(AlbumRow.HasDetailText))
+        .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
+
+        var chevron = new Label
+        {
+            Text = "\u203A",
+            FontSize = AppFontSizes.ButtonLarge,
+            VerticalOptions = LayoutOptions.Center
+        }
+        .AppThemeBinding(Label.TextColorProperty, AppColors.TextTertiaryLight, AppColors.TextSecondaryDark);
+
+        var row = new Grid
+        {
+            Padding = new Thickness(10, 9),
+            ColumnDefinitions = Columns.Define(Auto, Star, Auto),
+            ColumnSpacing = 10,
+            Children =
+            {
+                badge.Column(0),
+                new VerticalStackLayout
+                {
+                    Spacing = AppLayout.SpacingExtraSmall,
+                    VerticalOptions = LayoutOptions.Center,
+                    Children = { titleLabel, detailLabel }
+                }.Column(1),
+                chevron.Column(2)
+            }
+        };
+
+        row.BindingContextChanged += (_, _) => row.Opacity = 1;
+        row.SetBinding(SemanticProperties.DescriptionProperty, new Binding(nameof(AlbumRow.Title)));
+        SemanticProperties.SetHint(row, "Double tap to open this additional material");
+
+        var pointer = new PointerGestureRecognizer();
+        pointer.PointerEntered += (_, _) => row.Opacity = 0.82;
+        pointer.PointerExited += (_, _) => row.Opacity = 1;
+        row.GestureRecognizers.Add(pointer);
+        row.GestureRecognizers.Add(openTap);
+
+        return row;
+    }
 }

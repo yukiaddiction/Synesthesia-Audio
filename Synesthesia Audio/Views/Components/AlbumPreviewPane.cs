@@ -124,10 +124,17 @@ public sealed class AlbumPreviewPane : Border
         var cast = CreditRow("CAST", $"{nameof(MainViewModel.SelectedWork)}.{nameof(WorkMetadata.VA)}");
         var circle = CreditRow("CIRCLE", $"{nameof(MainViewModel.SelectedWork)}.{nameof(WorkMetadata.Circle)}");
         var genre = CreditRow("GENRE", $"{nameof(MainViewModel.SelectedWork)}.{nameof(WorkMetadata.Genre)}");
+        var extras = CreditRow("EXTRAS", $"{nameof(MainViewModel.SelectedWork)}.{nameof(WorkMetadata.ExtrasSummaryText)}");
 
         var openButton = GlassTheme.PillButton("Open work", AppFontSizes.Body, accent: true, height: AppLayout.ButtonHeightCompact)
             .Bind(Button.CommandProperty, nameof(MainViewModel.OpenAlbumCommand))
             .Bind(Button.CommandParameterProperty, nameof(MainViewModel.SelectedWork))
+            .Invoke(b => b.HorizontalOptions = LayoutOptions.Fill);
+
+        var openExtrasButton = GlassTheme.PillButton("Additional materials", AppFontSizes.Caption, height: 34)
+            .Bind(Button.CommandProperty, nameof(MainViewModel.OpenExtrasCommand))
+            .Bind(Button.CommandParameterProperty, nameof(MainViewModel.SelectedWork))
+            .Bind(VisualElement.IsVisibleProperty, $"{nameof(MainViewModel.SelectedWork)}.{nameof(WorkMetadata.HasExtras)}")
             .Invoke(b => b.HorizontalOptions = LayoutOptions.Fill);
 
         var details = new VerticalStackLayout
@@ -143,7 +150,9 @@ public sealed class AlbumPreviewPane : Border
                 cast,
                 circle,
                 genre,
+                extras,
                 openButton.Invoke(b => b.Margin = new Thickness(0, 10, 0, 0)),
+                openExtrasButton,
                 new Label
                 {
                     Text = "\uD83C\uDFA7  Headphones recommended",

@@ -97,4 +97,65 @@ public class ScanListingTreeTests
         Assert.Equal(new[] { "music/RJ1/01.mp3" }, listing.AudioFiles);
         Assert.Equal(1, source.Listed.Count(p => p == "music/RJ1"));
     }
+
+    [Fact]
+    public async Task A_whole_tree_answer_also_collects_extra_files()
+    {
+        var source = new FakeSource
+        {
+            Tree = new List<ScanEntry>
+            {
+                new("music/RJ1", true, "e1"),
+                new("music/RJ1/mp3/01.mp3", false),
+                new("music/RJ1/Subtitles/01.vtt", false),
+                new("music/RJ1/Bonus/art.png", false),
+                new("music/RJ1/booklet.pdf", false),
+                new("music/RJ1/__MACOSX/art.png", false)
+            }
+        };
+
+        var listing = await ScanListing.CollectAudioFilesAsync(
+            source,
+            "music",
+            IsAudio,
+            IsSystem,
+            isExtraFile: path => ExtrasClassifier.Classify(path) != ExtraFileKind.None);
+
+        Assert.True(listing.UsedTreeListing);
+        Assert.Equal(new[] { "music/RJ1/mp3/01.mp3" }, listing.AudioFiles);
+        Assert.Equal(
+            new[] { "music/RJ1/Bonus/art.png", "music/RJ1/Subtitles/01.vtt", "music/RJ1/booklet.pdf" },
+            listing.ExtraFiles.OrderBy(p => p, StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_unchanged_folder_reuses_both_audio_and_extra_files()
+    {
+        var source = new FakeSource()
+            .With("music", new ScanEntry("music/RJ1", true, "same"), new ScanEntry("music/RJ2", true, "new"))
+            .With("music/RJ2",
+                new ScanEntry("music/RJ2/01.mp3", false),
+                new ScanEntry("music/RJ2/01.srt", false));
+
+        IReadOnlyList<string>? ReuseAudio(ScanEntry entry) =>
+            entry.Path == "music/RJ1" && entry.ETag == "same" ? new[] { "music/RJ1/mp3/01.mp3" } : null;
+
+        IReadOnlyList<string>? ReuseExtras(ScanEntry entry) =>
+            entry.Path == "music/RJ1" && entry.ETag == "same" ? new[] { "music/RJ1/script.txt", "music/RJ1/cover.jpg" } : null;
+
+        var listing = await ScanListing.CollectAudioFilesAsync(
+            source,
+            "music",
+            IsAudio,
+            reuseSubtree: ReuseAudio,
+            isExtraFile: path => ExtrasClassifier.Classify(path) != ExtraFileKind.None,
+            reuseSubtreeExtras: ReuseExtras);
+
+        Assert.DoesNotContain("music/RJ1", source.Listed);
+        Assert.Equal(1, listing.ReusedFolders);
+        Assert.Equal(new[] { "music/RJ1/mp3/01.mp3", "music/RJ2/01.mp3" }, listing.AudioFiles.OrderBy(f => f));
+        Assert.Equal(
+            new[] { "music/RJ1/cover.jpg", "music/RJ1/script.txt", "music/RJ2/01.srt" },
+            listing.ExtraFiles.OrderBy(f => f, StringComparer.Ordinal));
+    }
 }

@@ -29,6 +29,9 @@ public class LibraryCacheService : IDisposable
 
     public string CacheFilePath => _cacheFilePath;
 
+    /// <summary>Raised when cached works are added, updated, or replaced (e.g., after a scan) so dependent caches can invalidate.</summary>
+    public event EventHandler? LibraryChanged;
+
     /// <summary>Startup must await this before reading the cache, or readers race the load and see an empty library.</summary>
     public Task Loaded
     {
@@ -170,6 +173,32 @@ public class LibraryCacheService : IDisposable
         return _cache.TryGetValue(folderPath, out var work) ? work : null;
     }
 
+    /// <summary>
+    /// Resolves a work folder or nested track/file path to the deepest cached <see cref="WorkMetadata"/> that contains it.
+    /// </summary>
+    public WorkMetadata? FindWorkForPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        if (_cache.TryGetValue(path, out var exact)) return exact;
+
+        WorkMetadata? best = null;
+        var bestLen = -1;
+        foreach (var work in _cache.Values)
+        {
+            if (string.IsNullOrEmpty(work.FolderPath)) continue;
+            if (!ScanListing.IsUnderOrEqual(path, work.FolderPath)) continue;
+
+            var len = ScanListing.NormalizePath(work.FolderPath).Length;
+            if (len > bestLen)
+            {
+                best = work;
+                bestLen = len;
+            }
+        }
+
+        return best;
+    }
+
     public WorkMetadata? GetWorkByProductId(string productId)
     {
         if (string.IsNullOrEmpty(productId)) return null;
@@ -203,6 +232,7 @@ public class LibraryCacheService : IDisposable
         _cache[work.FolderPath] = work;
         IndexProductId(work);
         UpsertInStore(work);
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void UpdateWorks(IEnumerable<WorkMetadata> works)
@@ -217,7 +247,11 @@ public class LibraryCacheService : IDisposable
             changed = true;
         }
 
-        if (changed) SavePending();
+        if (changed)
+        {
+            SavePending();
+            LibraryChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void UpsertInStore(WorkMetadata work)
@@ -248,6 +282,7 @@ public class LibraryCacheService : IDisposable
         _store.Replace(newCache.Values.ToList());
         CleanupOrphanedCovers();
         SavePending();
+        LibraryChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void ResetRjCache()

@@ -121,9 +121,17 @@ public sealed partial class SubtitleService : ObservableObject
             _displayMode = (SubtitleDisplayMode)savedMode;
 
         _audioService.PropertyChanged += OnAudioServicePropertyChanged;
+        _cacheService.LibraryChanged += OnLibraryChanged;
 
         if (_audioService.CurrentTrack != null)
             _ = LoadForTrackAsync(_audioService.CurrentTrack);
+    }
+
+    private void OnLibraryChanged(object? sender, EventArgs e)
+    {
+        InvalidateWorkCache();
+        if (_audioService.CurrentTrack is { } activeTrack)
+            _ = LoadForTrackAsync(activeTrack);
     }
 
     public void InvalidateWorkCache(string? workFolderPath = null)
@@ -219,7 +227,9 @@ public sealed partial class SubtitleService : ObservableObject
             if (string.IsNullOrEmpty(workPath))
                 workPath = WorkGrouper.GetRemoteDirectory(track.FilePath);
 
-            var work = _cacheService.GetWork(workPath) ?? new WorkMetadata { FolderPath = workPath };
+            var work = _cacheService.FindWorkForPath(workPath)
+                    ?? _cacheService.FindWorkForPath(track.FilePath)
+                    ?? new WorkMetadata { FolderPath = workPath };
             var normWork = ScanListing.NormalizePath(work.FolderPath);
 
             if (!_workTextCache.TryGetValue(normWork, out var textExtras))

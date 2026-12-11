@@ -266,7 +266,10 @@ public partial class ScanFolderService : IDisposable
         if (!string.IsNullOrEmpty(folderETag)) eTags[ScanListing.NormalizePath(path)] = folderETag;
 
         var workOf = WorkFolderResolver.ResolveAll(audioFiles, basePath, isCloud);
-        foreach (var group in audioFiles.GroupBy(f => workOf[f], StringComparer.OrdinalIgnoreCase))
+        var groupedWorks = audioFiles.GroupBy(f => workOf[f], StringComparer.OrdinalIgnoreCase).ToList();
+        var extrasByWork = ScanListing.AssignFilesToWorks(listing.ExtraFiles, groupedWorks.Select(g => g.Key));
+
+        foreach (var group in groupedWorks)
         {
             var workPath = group.Key;
             var folderName = isCloud ? GetCloudFileName(workPath.TrimEnd('/')) : Path.GetFileName(workPath);
@@ -347,13 +350,21 @@ public partial class ScanFolderService : IDisposable
             foreach (var subAlbum in BuildSubAlbums(group, workPath, isCloud, cachedWork: null, previous: null))
                 work.SubAlbums.Add(subAlbum);
 
-            if (isCloud) RememberSource(work, workPath, basePath, audioFiles, eTags);
+            work.ExtraFiles = extrasByWork.TryGetValue(workPath, out var workExtras)
+                ? workExtras
+                : new List<string>();
+            work.ExtrasScanned = true;
+
+            if (isCloud) RememberSource(work, workPath, basePath, audioFiles, listing.ExtraFiles, eTags);
 
             works.Add(work);
         }
 
         return works;
     }
+
+    private static bool IsExtraFile(string path) =>
+        ExtrasClassifier.Classify(path) != ExtraFileKind.None;
 
     private async Task<ScanListingResult> ListAudioFilesRecursiveAsync(string path, bool isCloud)
     {
@@ -362,7 +373,12 @@ public partial class ScanFolderService : IDisposable
             : new LocalScanFileSource();
 
         return await ScanListing
-            .CollectAudioFilesAsync(source, path, AppConstants.IsMediaFile, AppConstants.IsSystemFileOrDir)
+            .CollectAudioFilesAsync(
+                source,
+                path,
+                AppConstants.IsMediaFile,
+                AppConstants.IsSystemFileOrDir,
+                isExtraFile: IsExtraFile)
             .ConfigureAwait(false);
     }
 
@@ -413,6 +429,8 @@ public partial class ScanFolderService : IDisposable
         ScanListingResult listing;
         try
         {
+            var (reuseAudio, reuseExtras) = isCloud ? BuildSubtreeReuse() : (null, null);
+
             // Discovery fills the first 15% of the bar, saturating at 500 files since the total is unknown yet.
             listing = await ScanListing.CollectAudioFilesAsync(
                 fileSource,
@@ -422,7 +440,9 @@ public partial class ScanFolderService : IDisposable
                 filesFound => Report(0.15 * Math.Min(1.0, filesFound / 500.0),
                     $"Scanning — {filesFound} audio file{(filesFound == 1 ? "" : "s")}"),
                 cancellationToken,
-                reuseSubtree: isCloud ? BuildSubtreeReuse() : null).ConfigureAwait(false);
+                reuseSubtree: reuseAudio,
+                isExtraFile: IsExtraFile,
+                reuseSubtreeExtras: reuseExtras).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -459,10 +479,13 @@ public partial class ScanFolderService : IDisposable
             fileList.Add(file);
         }
 
+        var extrasByWork = ScanListing.AssignFilesToWorks(listing.ExtraFiles, workGroups.Keys);
+
         int totalFoundWorks = workGroups.Count;
         int totalFoundFiles = allAudioFiles.Count;
+        int totalFoundExtras = extrasByWork.Values.Sum(list => list.Count);
         Report(0.15, $"Scanning — {totalFoundWorks} work{(totalFoundWorks == 1 ? "" : "s")}, {totalFoundFiles} audio file{(totalFoundFiles == 1 ? "" : "s")}");
-        _logger.LogInformation("Scan discovery complete — {Folders} folders, {Files} files", totalFoundWorks, totalFoundFiles);
+        _logger.LogInformation("Scan discovery complete — {Folders} folders, {Files} audio files, {Extras} extra files", totalFoundWorks, totalFoundFiles, totalFoundExtras);
 
         // Taken now because metadata refresh overwrites cached works with untranslated copies before the
         // track loop reads them.
@@ -708,7 +731,12 @@ public partial class ScanFolderService : IDisposable
                 LogRedactor.FileName(workPath), files.Count, shown, work.SubAlbums.Count,
                 string.Join(" | ", work.SubAlbums.Select(sa => $"{sa.Title} ({sa.Tracks.Count})")));
 
-            if (isCloud) RememberSource(work, workPath, basePath, allAudioFiles, listing.DirectoryETags);
+            work.ExtraFiles = extrasByWork.TryGetValue(workPath, out var workExtras)
+                ? workExtras
+                : new List<string>();
+            work.ExtrasScanned = true;
+
+            if (isCloud) RememberSource(work, workPath, basePath, allAudioFiles, listing.ExtraFiles, listing.DirectoryETags);
 
             if (work.SubAlbums.Any())
             {
@@ -743,8 +771,9 @@ public partial class ScanFolderService : IDisposable
             finalWorks = merged;
         }
 
+        var finalExtraFiles = finalWorks.Sum(w => w.ExtrasCount);
         Report(1.0, "Scan complete");
-        _logger.LogInformation("Library scan complete — {Count} works, {AudioFiles} audio files, {Failures} failed folders", finalWorks.Count, allAudioFiles.Count, failedFolders.Count);
+        _logger.LogInformation("Library scan complete — {Count} works, {AudioFiles} audio files, {ExtraFiles} extra files, {Failures} failed folders", finalWorks.Count, allAudioFiles.Count, finalExtraFiles, failedFolders.Count);
 
         if (failedFolders.Count > 0)
         {
@@ -753,10 +782,10 @@ public partial class ScanFolderService : IDisposable
         }
         else
         {
-            _scanStateService.MarkCompleted(finalWorks.Count, allAudioFiles.Count, failedFolders.Count);
+            _scanStateService.MarkCompleted(finalWorks.Count, allAudioFiles.Count, failedFolders.Count, finalExtraFiles);
         }
 
-        return new ScanResult { Works = finalWorks, FailedFolders = failedFolders, TotalFiles = allAudioFiles.Count };
+        return new ScanResult { Works = finalWorks, FailedFolders = failedFolders, TotalFiles = allAudioFiles.Count, TotalExtraFiles = finalExtraFiles };
     }
 
     private async Task FindCoverImageFallbackAsync(WorkMetadata work, string workPath, bool isCloud, string rjCode)
@@ -852,7 +881,7 @@ public partial class ScanFolderService : IDisposable
     }
 
     /// <summary>
-    /// Stores the folder's ETag and every audio file beneath it so the next scan can skip an unchanged folder.
+    /// Stores the folder's ETag and every audio/extra file beneath it so the next scan can skip an unchanged folder.
     /// Nested works' files are included since skipping the folder skips them too; the root is never skipped.
     /// </summary>
     private static void RememberSource(
@@ -860,29 +889,33 @@ public partial class ScanFolderService : IDisposable
         string workPath,
         string basePath,
         List<string> allAudioFiles,
+        List<string> allExtraFiles,
         IReadOnlyDictionary<string, string> directoryETags)
     {
         work.SourceETag = string.Empty;
         work.SourceFiles = new List<string>();
+        work.SourceExtraFiles = new List<string>();
 
         if (ScanListing.IsSameDirectory(workPath, basePath)) return;
         if (!directoryETags.TryGetValue(ScanListing.NormalizePath(workPath), out var tag) || string.IsNullOrEmpty(tag)) return;
 
         work.SourceETag = tag;
         work.SourceFiles = allAudioFiles.Where(f => ScanListing.IsUnderOrEqual(f, workPath)).ToList();
+        work.SourceExtraFiles = allExtraFiles.Where(f => ScanListing.IsUnderOrEqual(f, workPath)).ToList();
     }
 
     /// <summary>
     /// Only trusted on servers whose folder ETag changes when anything beneath it does (Nextcloud, ownCloud, oCIS);
     /// elsewhere an ETag covers direct children only, so every folder is still listed.
+    /// Legacy cached works with <see cref="WorkMetadata.ExtrasScanned"/> == false are never reused so their extras get indexed.
     /// </summary>
-    private Func<ScanEntry, IReadOnlyList<string>?> BuildSubtreeReuse()
+    private (Func<ScanEntry, IReadOnlyList<string>?> Audio, Func<ScanEntry, IReadOnlyList<string>?> Extras) BuildSubtreeReuse()
     {
         var known = new Dictionary<string, WorkMetadata>(StringComparer.OrdinalIgnoreCase);
         foreach (var work in _cacheService.GetAllWorks())
         {
             if (string.IsNullOrEmpty(work.FolderPath) || string.IsNullOrEmpty(work.SourceETag) ||
-                work.SourceFiles == null || work.SourceFiles.Count == 0)
+                !work.ExtrasScanned || work.SourceFiles == null || work.SourceFiles.Count == 0)
             {
                 continue;
             }
@@ -890,13 +923,17 @@ public partial class ScanFolderService : IDisposable
             known[ScanListing.NormalizePath(work.FolderPath)] = work;
         }
 
-        return entry =>
+        WorkMetadata? Match(ScanEntry entry)
         {
             if (!_cloudProvider.PropagatesFolderETags || string.IsNullOrEmpty(entry.ETag)) return null;
             if (!known.TryGetValue(ScanListing.NormalizePath(entry.Path), out var work)) return null;
+            return string.Equals(work.SourceETag, entry.ETag, StringComparison.Ordinal) ? work : null;
+        }
 
-            return string.Equals(work.SourceETag, entry.ETag, StringComparison.Ordinal) ? work.SourceFiles : null;
-        };
+        return (
+            entry => Match(entry)?.SourceFiles,
+            entry => Match(entry)?.SourceExtraFiles
+        );
     }
 
     private sealed class CachedTranslations

@@ -59,9 +59,13 @@
 		     SIGABRT), update Continue Listening in-place instead of rebuilding every 5s during
 		     playback, subsample Android MediaSession artwork, and fix frontpage card placement
 		     blank spaces by moving Continue Listening out of CollectionView.Header with uniform
-		     card heights. -->
-		<ApplicationDisplayVersion>2.5.1</ApplicationDisplayVersion>
-		<ApplicationVersion>11</ApplicationVersion>
+		     card heights.
+		     2.5.2: patch - wire bundled additional materials and synced subtitles directly into
+		     the library scan & cache (local, WebDAV folder/tree listing, and ETag reuse), add a
+		     dedicated collapsible Additional Materials section on the work page with direct item
+		     opening, fix WebDAV image thumbnail hydration, and auto-reload subtitles on rescan. -->
+		<ApplicationDisplayVersion>2.5.2</ApplicationDisplayVersion>
+		<ApplicationVersion>12</ApplicationVersion>
 
 		<!-- To develop, package, and publish an app to the Microsoft Store, see: https://aka.ms/MauiTemplateUnpackaged -->
 		<WindowsPackageType>None</WindowsPackageType>
