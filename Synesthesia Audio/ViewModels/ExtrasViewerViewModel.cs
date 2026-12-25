@@ -165,6 +165,8 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
     [NotifyPropertyChangedFor(nameof(PdfZoomLabel))]
     [NotifyPropertyChangedFor(nameof(CanZoomInPdf))]
     [NotifyPropertyChangedFor(nameof(CanZoomOutPdf))]
+    [NotifyPropertyChangedFor(nameof(IsPdfZoomed))]
+    [NotifyPropertyChangedFor(nameof(PdfPanModeHint))]
     private double _pdfZoom = PdfReaderState.MinZoom;
 
     [ObservableProperty]
@@ -197,6 +199,8 @@ public sealed partial class ExtrasViewerViewModel : BaseViewModel
     public string PdfZoomLabel => $"{(int)Math.Round(PdfZoom * 100)}%";
     public bool CanZoomInPdf => PdfZoom < PdfReaderState.MaxZoom - 0.01;
     public bool CanZoomOutPdf => PdfZoom > PdfReaderState.MinZoom + 0.01;
+    public bool IsPdfZoomed => PdfZoom > 1.05;
+    public string PdfPanModeHint => $"Zoomed {PdfZoomLabel} \u00B7 Pan mode (tap {PdfZoomLabel} to reset & swipe)";
     public string PdfDirectionLabel => IsPdfRtl ? "RTL" : "LTR";
 
     public bool IsInAppPdfSupported => _pdfRenderService.IsSupported;

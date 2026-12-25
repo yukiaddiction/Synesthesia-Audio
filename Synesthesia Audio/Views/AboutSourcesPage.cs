@@ -1,13 +1,17 @@
 using System.Text;
 using CommunityToolkit.Maui.Markup;
 using Microsoft.Extensions.Logging;
+using Microsoft.Maui.Controls.Shapes;
 using Synesthesia_Audio.Styles;
+using Synesthesia_Audio.Views.Components;
+using static CommunityToolkit.Maui.Markup.GridRowsColumns;
 
 namespace Synesthesia_Audio.Views;
 
 /// <summary>
-/// Opened from Settings, never a splash screen: the EDRDG licence requires attribution on a separate
-/// menu-reached screen, and shipping stale name data without its date violates it.
+/// Opened from Settings -> Diagnostics & About, never a splash screen: the EDRDG licence requires attribution on a
+/// menu-reached screen displaying the creation date of the bundled/refreshed JMnedict name data.
+/// Styled with the unified GlassScaffold sheet language so it belongs to the same application.
 /// </summary>
 public sealed class AboutSourcesPage : ContentPage
 {
@@ -17,79 +21,115 @@ public sealed class AboutSourcesPage : ContentPage
     {
         _logger = logger;
         Title = "About & Sources";
-
-        var stack = new VerticalStackLayout
-        {
-            Padding = AppLayout.StandardPadding,
-            Spacing = AppLayout.SpacingLarge
-        };
-
-        stack.Add(new Label
-        {
-            Text = "Synesthesia Audio",
-            FontSize = AppFontSizes.SectionTitle,
-            FontAttributes = AppFonts.Bold
-        }.AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark));
-
-        stack.Add(new Label
-        {
-            Text = $"Version {version}",
-            FontSize = AppFontSizes.Body
-        }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark));
+        Shell.SetNavBarIsVisible(this, false);
 
         var dataLine = string.IsNullOrEmpty(nameDataCreated)
-            ? "Name data: EDRDG JMnedict (creation date unavailable)"
-            : $"Name data: EDRDG JMnedict, created {nameDataCreated}";
-
-        stack.Add(new Label
-        {
-            Text = dataLine,
-            FontSize = AppFontSizes.Body
-        }.AppThemeBinding(Label.TextColorProperty, AppColors.TextFormLabelLight, AppColors.TextFormLabelDark));
-
-        stack.Add(new Label
-        {
-            Text = "Name data is CC BY-SA 4.0 and is modified: only kanji to romanisation pairs for personal names are included.",
-            FontSize = AppFontSizes.Caption
-        }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark));
+            ? "EDRDG JMnedict (creation date unavailable)"
+            : $"EDRDG JMnedict \u00B7 created {nameDataCreated}";
 
         var notices = new Label
         {
-            Text = "Loading notices…",
+            Text = "Loading notices\u2026",
             FontSize = AppFontSizes.Caption,
             LineBreakMode = LineBreakMode.WordWrap
         }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
 
-        stack.Add(notices);
-
-        // Keep Done pinned outside the ScrollView so users never have to scroll past all notices to close the modal.
-        var doneButton = new Button
+        var identityRow = new Grid
         {
-            Text = "Done",
-            Margin = new Thickness(AppLayout.StandardPadding.Left, AppLayout.SpacingMedium, AppLayout.StandardPadding.Right, AppLayout.StandardPadding.Bottom)
-        }
-        .AppThemeBinding(Button.BackgroundColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
-        .AppThemeBinding(Button.TextColorProperty, Colors.White, AppColors.BackgroundDark);
-
-        doneButton.Clicked += async (_, _) => await CloseAsync();
-
-        var layout = new Grid
-        {
-            RowDefinitions =
+            ColumnDefinitions = Columns.Define(Auto, Star),
+            ColumnSpacing = 12,
+            Children =
             {
-                new RowDefinition(GridLength.Star),
-                new RowDefinition(GridLength.Auto)
+                GlassTheme.BrandMark("\u266B", 46, 20).Column(0),
+                new VerticalStackLayout
+                {
+                    Spacing = 2,
+                    VerticalOptions = LayoutOptions.Center,
+                    Children =
+                    {
+                        new Label { Text = "Synesthesia Audio", FontSize = AppFontSizes.SectionTitle, FontAttributes = AppFonts.Bold }
+                            .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark),
+                        new Label { Text = $"Version {version} \u00B7 ASMR & Voice Drama Player", FontSize = AppFontSizes.Caption }
+                            .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark)
+                    }
+                }.Column(1)
             }
         };
-        layout.Add(new ScrollView { Content = stack }, 0, 0);
-        layout.Add(doneButton, 0, 1);
 
-        Content = layout;
+        var nameDataCard = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassFooterRadius },
+            Padding = new Thickness(14),
+            Content = new VerticalStackLayout
+            {
+                Spacing = 5,
+                Children =
+                {
+                    GlassTheme.SectionLabel("NAME ROMANIZATION DATA").Invoke(l => l.Margin = new Thickness(0)),
+                    new Label { Text = dataLine, FontSize = AppFontSizes.BodyBold, FontAttributes = AppFonts.Bold }
+                        .AppThemeBinding(Label.TextColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark),
+                    new Label
+                    {
+                        Text = "Licensed under CC BY-SA 4.0 and modified (personal-name kanji to romanization pairs only). Voice actor and circle names are romanized locally and never sent to machine translation services.",
+                        FontSize = AppFontSizes.Caption,
+                        LineBreakMode = LineBreakMode.WordWrap
+                    }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark)
+                }
+            }
+        }.GlassRecessed();
+
+        var noticesCard = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassFooterRadius },
+            Padding = new Thickness(14),
+            Content = new VerticalStackLayout
+            {
+                Spacing = 6,
+                Children =
+                {
+                    GlassTheme.SectionLabel("THIRD-PARTY LICENCE NOTICES").Invoke(l => l.Margin = new Thickness(0)),
+                    notices
+                }
+            }
+        }.GlassRecessed();
+
+        var doneButton = GlassTheme.PillButton("Done", AppFontSizes.BodyBold, accent: true, height: AppLayout.ButtonHeightDefault)
+            .Invoke(b => b.HorizontalOptions = LayoutOptions.End);
+        doneButton.Clicked += async (_, _) => await CloseAsync();
+
+        var sheet = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassSheetRadius },
+            MaximumWidthRequest = AppBreakpoints.ReaderMaxWidth,
+            HorizontalOptions = LayoutOptions.Fill,
+            Margin = new Thickness(16, 4, 16, 16),
+            Padding = new Thickness(18),
+            Content = new Grid
+            {
+                RowDefinitions = Rows.Define(Star, Auto),
+                RowSpacing = 12,
+                Children =
+                {
+                    new ScrollView
+                    {
+                        Content = new VerticalStackLayout
+                        {
+                            Spacing = 14,
+                            Children = { identityRow, nameDataCard, noticesCard }
+                        }
+                    }.Row(0),
+                    doneButton.Row(1)
+                }
+            }
+        }.Glass(strong: true, elevated: true);
+
+        var scaffold = new GlassScaffold("About & Sources", "Attribution & name data freshness", back: true, menu: false, showSidebar: false);
+        scaffold.SetBody(sheet);
+        Content = scaffold;
 
         _ = LoadNoticesAsync(notices);
     }
 
-    /// <summary>Leaves the page whether it was opened modally or navigated to.</summary>
     private async Task CloseAsync()
     {
         try

@@ -107,6 +107,10 @@ public partial class SettingsViewModel : BaseViewModel
 
     public bool CanLockR18Now => _discreetMode.IsR18Unlocked;
 
+    public bool IsScanningLibrary => _mainViewModel.IsScanning;
+
+    public bool CanResetRjCache => !_mainViewModel.IsScanning;
+
     public string[] TranslationProviderOptions => TranslationProviders.All;
 
     // GTranslate needs no key, so the key fields only appear for paid providers.
@@ -182,6 +186,18 @@ public partial class SettingsViewModel : BaseViewModel
                 if (e.PropertyName == nameof(DiscreetModeService.IsR18Unlocked))
                     OnPropertyChanged(nameof(CanLockR18Now));
             });
+        };
+
+        _mainViewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.IsScanning))
+            {
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    OnPropertyChanged(nameof(IsScanningLibrary));
+                    OnPropertyChanged(nameof(CanResetRjCache));
+                });
+            }
         };
 
         UpdateSelectionStates();

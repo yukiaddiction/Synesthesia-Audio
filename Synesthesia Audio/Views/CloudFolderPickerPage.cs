@@ -1,6 +1,7 @@
 using System;
-using System.Linq;
 using System.Collections.ObjectModel;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Maui.Markup;
 using Microsoft.Extensions.Logging;
@@ -8,13 +9,16 @@ using Microsoft.Maui.Controls.Shapes;
 using Synesthesia_Audio.Services.Cloud;
 using Synesthesia_Audio.Styles;
 using Synesthesia_Audio.Views.Components;
+using static CommunityToolkit.Maui.Markup.GridRowsColumns;
 
 namespace Synesthesia_Audio.Views;
 
+/// <summary>
+/// WebDAV remote folder browser styled with the unified GlassScaffold sheet language (no native ToolbarItem drift).
+/// </summary>
 public class CloudFolderPickerPage : ContentPage
 {
     private readonly ILogger<CloudFolderPickerPage> _logger;
-
     private readonly ICloudProvider _cloudProvider;
     private readonly WebDavConnection? _connection;
     private readonly Action<string> _onFolderSelected;
@@ -25,9 +29,14 @@ public class CloudFolderPickerPage : ContentPage
     private readonly ActivityIndicator _loader;
     private readonly Button _selectButton;
 
-    public CloudFolderPickerPage(ICloudProvider cloudProvider, WebDavConnection? connection, string startPath, Action<string> onFolderSelected, ILogger<CloudFolderPickerPage> logger)
-{
-    _logger = logger;
+    public CloudFolderPickerPage(
+        ICloudProvider cloudProvider,
+        WebDavConnection? connection,
+        string startPath,
+        Action<string> onFolderSelected,
+        ILogger<CloudFolderPickerPage> logger)
+    {
+        _logger = logger;
         _cloudProvider = cloudProvider;
         _connection = connection;
         _onFolderSelected = onFolderSelected;
@@ -35,23 +44,16 @@ public class CloudFolderPickerPage : ContentPage
         _currentPath = (startPath ?? string.Empty).Replace('\\', '/').Trim('/');
 
         Title = "Choose Cloud Folder";
-        this.AppThemeBinding(ContentPage.BackgroundColorProperty, AppColors.BackgroundLight, AppColors.BackgroundDark);
-
-        var cancelBtn = new ToolbarItem { Text = "Cancel" };
-        cancelBtn.Clicked += async (_, _) =>
-        {
-            try { await Navigation.PopModalAsync(); }
-            catch (Exception ex) { _logger.LogDebug(ex, "Closing the folder picker failed"); }
-        };
-        ToolbarItems.Add(cancelBtn);
+        Shell.SetNavBarIsVisible(this, false);
+        NavigationPage.SetHasNavigationBar(this, false);
 
         _pathLabel = new Label
         {
             FontAttributes = AppFonts.Bold,
-            FontSize = AppFontSizes.PathLabel,
+            FontSize = AppFontSizes.BodyBold,
             LineBreakMode = LineBreakMode.MiddleTruncation,
             VerticalOptions = LayoutOptions.Center,
-            HorizontalOptions = LayoutOptions.FillAndExpand
+            HorizontalOptions = LayoutOptions.Fill
         }.AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
 
         _upButton = GlassTheme.PillButton("\u2B06 Up", AppFontSizes.ButtonSmall, height: AppLayout.ButtonHeightSmall);
@@ -62,13 +64,14 @@ public class CloudFolderPickerPage : ContentPage
             IsRunning = false,
             IsVisible = false,
             HeightRequest = 30,
-            WidthRequest = 30
+            WidthRequest = 30,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center
         }
         .AppThemeBinding(ActivityIndicator.ColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
 
         var collectionView = new CollectionView
         {
-            // A blank pane reads as a failed load rather than an empty folder.
             EmptyView = new Label
             {
                 Text = "This folder has no subfolders",
@@ -77,8 +80,8 @@ public class CloudFolderPickerPage : ContentPage
                 HorizontalOptions = LayoutOptions.Center,
                 Margin = new Thickness(0, 24, 0, 0)
             }
-                .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
-            ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Vertical),
+            .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
+            ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Vertical) { ItemSpacing = 6 },
             SelectionMode = SelectionMode.Single,
             ItemTemplate = new DataTemplate(() =>
             {
@@ -92,20 +95,27 @@ public class CloudFolderPickerPage : ContentPage
                 var label = new Label
                 {
                     VerticalOptions = LayoutOptions.Center,
-                    FontSize = AppFontSizes.Subtitle,
+                    FontSize = AppFontSizes.BodyBold,
                     LineBreakMode = LineBreakMode.TailTruncation
-                }.AppThemeBinding(Label.TextColorProperty, AppColors.TextFormInputLight, AppColors.TextFormInputDark);
+                }.AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
                 label.SetBinding(Label.TextProperty, "Name");
+
+                var chevron = new Label
+                {
+                    Text = "\u203A",
+                    FontSize = AppFontSizes.GroupTitle,
+                    VerticalOptions = LayoutOptions.Center
+                }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
 
                 return new Border
                 {
                     StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
-                    Margin = new Thickness(16, 3),
-                    Padding = new Thickness(14, 12),
-                    Content = new HorizontalStackLayout
+                    Padding = new Thickness(14, 10),
+                    Content = new Grid
                     {
-                        Spacing = 10,
-                        Children = { icon, label }
+                        ColumnDefinitions = Columns.Define(Auto, Star, Auto),
+                        ColumnSpacing = 10,
+                        Children = { icon.Column(0), label.Column(1), chevron.Column(2) }
                     }
                 }.GlassSoft();
             })
@@ -113,59 +123,58 @@ public class CloudFolderPickerPage : ContentPage
         collectionView.SelectionChanged += OnDirectorySelected;
         collectionView.ItemsSource = _directories;
 
-        _selectButton = GlassTheme.PillButton("Select This Folder", AppFontSizes.Body, accent: true, height: AppLayout.ButtonHeightDefault);
+        var cancelButton = GlassTheme.PillButton("Cancel", AppFontSizes.BodyBold, accent: false, height: AppLayout.ButtonHeightDefault);
+        cancelButton.Clicked += async (_, _) =>
+        {
+            try { await Navigation.PopModalAsync(); }
+            catch (Exception ex) { _logger.LogDebug(ex, "Closing the folder picker failed"); }
+        };
+
+        _selectButton = GlassTheme.PillButton("Select This Folder", AppFontSizes.BodyBold, accent: true, height: AppLayout.ButtonHeightDefault);
         _selectButton.Clicked += OnSelectClicked;
-        _selectButton.Margin = new Thickness(16, 10);
 
         var pathHeader = new Border
         {
             StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
-            Margin = new Thickness(16, 4, 16, 8),
             Padding = AppLayout.PathHeaderPadding,
             Content = new Grid
             {
-                ColumnDefinitions =
-                {
-                    new ColumnDefinition(GridLength.Auto),
-                    new ColumnDefinition(GridLength.Star)
-                },
-                ColumnSpacing = 8,
+                ColumnDefinitions = Columns.Define(Auto, Star),
+                ColumnSpacing = 10,
+                Children = { _upButton.Column(0), _pathLabel.Column(1) }
+            }
+        }.GlassRecessed();
+
+        var footerActions = new Grid
+        {
+            ColumnDefinitions = Columns.Define(Star, Star),
+            ColumnSpacing = 12,
+            Children = { cancelButton.Column(0), _selectButton.Column(1) }
+        };
+
+        var sheet = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassSheetRadius },
+            MaximumWidthRequest = 620,
+            HorizontalOptions = LayoutOptions.Fill,
+            Margin = new Thickness(16, 4, 16, 16),
+            Padding = new Thickness(16),
+            Content = new Grid
+            {
+                RowDefinitions = Rows.Define(Auto, Star, Auto),
+                RowSpacing = 12,
                 Children =
                 {
-                    _upButton,
-                    _pathLabel.Column(1)
+                    pathHeader.Row(0),
+                    new Grid { Children = { collectionView, _loader } }.Row(1),
+                    footerActions.Row(2)
                 }
             }
-        }.Glass();
+        }.Glass(strong: true, elevated: true);
 
-        var content = new Grid
-        {
-            RowDefinitions =
-            {
-                new RowDefinition(GridLength.Auto),
-                new RowDefinition(GridLength.Star),
-                new RowDefinition(GridLength.Auto)
-            },
-            Children =
-            {
-                pathHeader.Row(0),
-
-                new Grid
-                {
-                    Children = { collectionView, _loader }
-                }.Row(1),
-
-                _selectButton.Row(2)
-            }
-        };
-
-        var backdrop = new GlassBackdrop();
-        backdrop.AppThemeBinding(GlassBackdrop.IsDarkProperty, false, true);
-
-        Content = new Grid
-        {
-            Children = { backdrop, content }
-        };
+        var scaffold = new GlassScaffold("Choose Cloud Folder", "Browse your WebDAV library path", back: true, menu: false, showSidebar: false);
+        scaffold.SetBody(sheet);
+        Content = scaffold;
 
         _ = LoadDirectoriesAsync();
     }
@@ -184,7 +193,6 @@ public class CloudFolderPickerPage : ContentPage
 
         try
         {
-            // Uses the connection captured on open, so browsing works before the user has saved the settings.
             var files = await _cloudProvider.ListFilesAsync(pathToLoad, _connection);
             if (generation != Volatile.Read(ref _loadGeneration)) return;
 

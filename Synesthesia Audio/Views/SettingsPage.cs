@@ -1,26 +1,37 @@
+using System.ComponentModel;
 using CommunityToolkit.Maui.Markup;
 using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Controls.Shapes;
-using Synesthesia_Audio.ViewModels;
+using Synesthesia_Audio.Converters;
+using Synesthesia_Audio.Core;
 using Synesthesia_Audio.Services;
 using Synesthesia_Audio.Styles;
+using Synesthesia_Audio.ViewModels;
 using Synesthesia_Audio.Views.Components;
 using static CommunityToolkit.Maui.Markup.GridRowsColumns;
 
 namespace Synesthesia_Audio.Views;
 
+/// <summary>
+/// 5-category Settings workspace:
+/// 0) Library & Storage, 1) Translation & Tags, 2) Appearance, 3) Privacy & Lock, 4) Diagnostics & About.
+/// Uses joined segmented capsules for mutually exclusive choices, desktop category rail + phone jump strip,
+/// honest disabled/capability cues, and folds About & Sources (EDRDG attribution) cleanly under Diagnostics & About.
+/// </summary>
 public class SettingsPage : ContentPage
 {
     private readonly SettingsViewModel _viewModel;
+    private readonly AudioService _audioService;
     private readonly GlassScaffold _scaffold;
-    private readonly VerticalStackLayout _libraryGroup;
-    private readonly VerticalStackLayout _appearanceGroup;
-    private readonly VerticalStackLayout _privacyGroup;
-    private readonly VerticalStackLayout _diagnosticsGroup;
-    private readonly GlassNavItem _libraryNav;
-    private readonly GlassNavItem _appearanceNav;
-    private readonly GlassNavItem _privacyNav;
-    private readonly GlassNavItem _diagnosticsNav;
+
+    private readonly VerticalStackLayout[] _groups;
+    private readonly GlassNavItem[] _railItems;
+    private readonly Button[] _compactChips;
+    private readonly VerticalStackLayout _scrollContent;
+
+    private readonly GlassSegmentedControl _storageSegment;
+    private readonly GlassSegmentedControl _providerSegment;
+    private readonly GlassSegmentedControl _discreetScopeSegment;
 
     private int _activeGroupIndex;
 
@@ -28,9 +39,17 @@ public class SettingsPage : ContentPage
     private readonly ILoggerFactory _loggerFactory;
     private readonly TagMappingViewModel _tagMappingViewModel;
 
-    public SettingsPage(SettingsViewModel viewModel, AudioService audioService, TagMappingService tagService, LibraryCacheService cacheService, MainViewModel mainViewModel, TagMappingViewModel tagMappingViewModel, ILoggerFactory loggerFactory)
+    public SettingsPage(
+        SettingsViewModel viewModel,
+        AudioService audioService,
+        TagMappingService tagService,
+        LibraryCacheService cacheService,
+        MainViewModel mainViewModel,
+        TagMappingViewModel tagMappingViewModel,
+        ILoggerFactory loggerFactory)
     {
         _tagMappingViewModel = tagMappingViewModel;
+        _audioService = audioService;
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<SettingsPage>();
         BindingContext = _viewModel = viewModel;
@@ -38,53 +57,99 @@ public class SettingsPage : ContentPage
         this.Bind(ContentPage.TitleProperty, nameof(SettingsViewModel.Title));
         Shell.SetNavBarIsVisible(this, false);
 
-        _scaffold = new GlassScaffold("Settings", "Your shelf, appearance and diagnostics", back: true);
+        _scaffold = new GlassScaffold("Settings", "Storage, translation, privacy and diagnostics", showBottomNav: true);
 
-        _libraryGroup = new VerticalStackLayout
+        _storageSegment = new GlassSegmentedControl(
+            30,
+            (StorageTypes.Local, "Local Folder", () => _viewModel.StorageType = StorageTypes.Local),
+            (StorageTypes.WebDav, "WebDAV Cloud", () => _viewModel.StorageType = StorageTypes.WebDav));
+
+        _providerSegment = new GlassSegmentedControl(
+            30,
+            (TranslationProviders.GTranslate, "GTranslate", () => _viewModel.TranslationProvider = TranslationProviders.GTranslate),
+            (TranslationProviders.DeepL, "DeepL", () => _viewModel.TranslationProvider = TranslationProviders.DeepL),
+            (TranslationProviders.Custom, "Custom", () => _viewModel.TranslationProvider = TranslationProviders.Custom));
+
+        _discreetScopeSegment = new GlassSegmentedControl(
+            30,
+            ("R-18 works only", "R-18 works only", () => _viewModel.DiscreetScopeDisplay = "R-18 works only"),
+            ("All works", "All works", () => _viewModel.DiscreetScopeDisplay = "All works"));
+
+        var libraryGroup = new VerticalStackLayout
         {
             Spacing = AppLayout.GlassSectionGap,
-            Children = { GlassTheme.SectionLabel("LIBRARY"), CreateLibrarySourceCard(), CreateScrapingCard(), CreateTranslationCard(), CreateTagManagementCard(tagService, cacheService, mainViewModel) }
+            Children = { GlassTheme.SectionLabel("LIBRARY & STORAGE"), CreateLibrarySourceCard() }
         };
 
-        _appearanceGroup = new VerticalStackLayout
+        var translationGroup = new VerticalStackLayout
+        {
+            Spacing = AppLayout.GlassSectionGap,
+            Children =
+            {
+                GlassTheme.SectionLabel("TRANSLATION & TAGS"),
+                CreateTranslationCard(),
+                CreateScrapingCard(),
+                CreateTagManagementCard(tagService, cacheService, mainViewModel)
+            }
+        };
+
+        var appearanceGroup = new VerticalStackLayout
         {
             Spacing = AppLayout.GlassSectionGap,
             Children = { GlassTheme.SectionLabel("APPEARANCE"), CreateAppearanceCard() }
         };
 
-        _privacyGroup = new VerticalStackLayout
+        var privacyGroup = new VerticalStackLayout
         {
             Spacing = AppLayout.GlassSectionGap,
-            Children = { GlassTheme.SectionLabel("PRIVACY & DISCREET MODE"), CreateDiscreetModeCard(), CreateR18LockCard() }
+            Children = { GlassTheme.SectionLabel("PRIVACY & R-18 LOCK"), CreateDiscreetModeCard(), CreateR18LockCard() }
         };
 
-        _diagnosticsGroup = new VerticalStackLayout
+        var diagnosticsGroup = new VerticalStackLayout
         {
             Spacing = AppLayout.GlassSectionGap,
-            Children = { GlassTheme.SectionLabel("DIAGNOSTICS"), CreateCacheCard(), CreateBatteryCard(), CreateLogsCard() }
+            Children = { GlassTheme.SectionLabel("DIAGNOSTICS & ABOUT"), CreateCacheCard(), CreateBatteryCard(), CreateLogsCard(), CreateAboutCard() }
         };
 
-        var scrollContent = new VerticalStackLayout
+        _groups = new[] { libraryGroup, translationGroup, appearanceGroup, privacyGroup, diagnosticsGroup };
+
+        var titles = new[] { "Library & Storage", "Translation & Tags", "Appearance", "Privacy & Lock", "Diagnostics & About" };
+        _railItems = new GlassNavItem[titles.Length];
+        _compactChips = new Button[titles.Length];
+
+        var railStack = new VerticalStackLayout { Spacing = 2 };
+        var compactStripStack = new HorizontalStackLayout { Spacing = 6 };
+
+        for (var i = 0; i < titles.Length; i++)
         {
-            Spacing = AppLayout.GlassSectionGap,
-            Children = { CreateIdentityCard(), _libraryGroup, _appearanceGroup, _privacyGroup, _diagnosticsGroup }
+            var idx = i;
+            _railItems[i] = new GlassNavItem(titles[i], (_, _) => SelectGroup(idx));
+            railStack.Children.Add(_railItems[i]);
+
+            var chip = GlassTheme.PillButton(titles[i], AppFontSizes.Caption, height: 32);
+            chip.Padding = new Thickness(12, 0);
+            chip.Clicked += (_, _) => SelectGroup(idx);
+            _compactChips[i] = chip;
+            compactStripStack.Children.Add(chip);
         }
-        .Bind(VerticalStackLayout.PaddingProperty,
-            path: nameof(audioService.CurrentTrack),
-            source: audioService,
-            convert: (Models.Track? track) => track != null
-                ? new Thickness(0, 0, 0, AppLayout.PlayerReserve)
-                : new Thickness(0, 0, 0, 24));
 
-        var scroll = new ScrollView
+        var compactChipBar = new ScrollView
         {
-            Content = scrollContent
+            Orientation = ScrollOrientation.Horizontal,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Never,
+            Margin = new Thickness(0, 0, 0, 8),
+            Content = compactStripStack
         };
 
-        _libraryNav = new GlassNavItem("Library", (_, _) => SelectGroup(0));
-        _appearanceNav = new GlassNavItem("Appearance", (_, _) => SelectGroup(1));
-        _privacyNav = new GlassNavItem("Privacy", (_, _) => SelectGroup(2));
-        _diagnosticsNav = new GlassNavItem("Diagnostics", (_, _) => SelectGroup(3));
+        _scrollContent = new VerticalStackLayout
+        {
+            Spacing = AppLayout.GlassSectionGap,
+            MaximumWidthRequest = 800,
+            HorizontalOptions = LayoutOptions.Fill,
+            Children = { libraryGroup, translationGroup, appearanceGroup, privacyGroup, diagnosticsGroup }
+        };
+
+        var scroll = new ScrollView { Content = _scrollContent };
 
         var rail = new Border
         {
@@ -92,26 +157,32 @@ public class SettingsPage : ContentPage
             Padding = new Thickness(10),
             IsVisible = false,
             VerticalOptions = LayoutOptions.Start,
-            Content = new VerticalStackLayout
-            {
-                Spacing = 0,
-                Children = { _libraryNav, _appearanceNav, _privacyNav, _diagnosticsNav }
-            }
+            Content = railStack
         }.Glass(strong: true, elevated: true);
+
+        var rightPane = new Grid
+        {
+            RowDefinitions = Rows.Define(Auto, Star),
+            Children =
+            {
+                compactChipBar.Row(0),
+                scroll.Row(1)
+            }
+        };
 
         var body = new Grid
         {
-            Padding = new Thickness(16, 6, 16, 0),
+            Padding = new Thickness(16, 4, 16, 0),
             ColumnDefinitions = { new ColumnDefinition(new GridLength(0)), new ColumnDefinition(GridLength.Star) },
             ColumnSpacing = 0,
             Children =
             {
                 rail.Column(0),
-                scroll.Column(1)
+                rightPane.Column(1)
             }
         };
 
-        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, cacheService) } };
+        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, cacheService, aboveBottomNav: true) } };
         var dockHost = new Grid { Children = { new TransportDock(audioService, cacheService) }, IsVisible = false };
 
         _scaffold.LayoutModeChanged += (_, wide) =>
@@ -122,9 +193,10 @@ public class SettingsPage : ContentPage
             body.ColumnSpacing = wide ? AppLayout.SpacingSection : 0;
 
             rail.IsVisible = wide;
+            compactChipBar.IsVisible = !wide;
             compactPlayerHost.IsVisible = !wide;
             dockHost.IsVisible = wide;
-            ApplyGroupVisibility(wide);
+            UpdateBottomReserves();
         };
 
         _scaffold.SetBody(body);
@@ -134,39 +206,81 @@ public class SettingsPage : ContentPage
         Content = _scaffold;
 
         SelectGroup(0);
+        SyncSegmentedControls();
+        UpdateBottomReserves();
     }
 
     private void SelectGroup(int index)
     {
         _activeGroupIndex = index;
 
-        _libraryNav.SetActive(index == 0);
-        _appearanceNav.SetActive(index == 1);
-        _privacyNav.SetActive(index == 2);
-        _diagnosticsNav.SetActive(index == 3);
-
-        ApplyGroupVisibility(_scaffold.IsWide);
+        for (var i = 0; i < _groups.Length; i++)
+        {
+            var active = i == _activeGroupIndex;
+            _groups[i].IsVisible = active;
+            _railItems[i].SetActive(active);
+            _compactChips[i].GlassPill(accent: active);
+        }
     }
 
-    /// <summary>Compact keeps every group stacked; wide shows only the group picked on the rail.</summary>
-    private void ApplyGroupVisibility(bool wide)
+    private void SyncSegmentedControls()
     {
-        var groups = new[] { _libraryGroup, _appearanceGroup, _privacyGroup, _diagnosticsGroup };
-        for (var i = 0; i < groups.Length; i++)
-            groups[i].IsVisible = !wide || i == _activeGroupIndex;
+        _storageSegment.SetActive(_viewModel.StorageType);
+        _providerSegment.SetActive(_viewModel.TranslationProvider);
+        _discreetScopeSegment.SetActive(_viewModel.DiscreetScopeDisplay);
+    }
+
+    private void UpdateBottomReserves()
+    {
+        var hasPlayer = _audioService.CurrentTrack != null;
+        double bottom = _scaffold.IsWide
+            ? (hasPlayer ? AppLayout.PlayerReserveDesktop : 24)
+            : (hasPlayer ? AppLayout.PlayerReserveCompactWithNav : AppLayout.BottomNavReserve);
+
+        _scrollContent.Padding = new Thickness(0, 0, 0, bottom);
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SettingsViewModel.StorageType)
+            or nameof(SettingsViewModel.TranslationProvider)
+            or nameof(SettingsViewModel.DiscreetScopeDisplay))
+        {
+            MainThread.BeginInvokeOnMainThread(SyncSegmentedControls);
+        }
+    }
+
+    private void OnAudioPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AudioService.CurrentTrack))
+            MainThread.BeginInvokeOnMainThread(UpdateBottomReserves);
     }
 
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        _audioService.PropertyChanged -= OnAudioPropertyChanged;
+        _audioService.PropertyChanged += OnAudioPropertyChanged;
+
         try
         {
             _viewModel.RefreshStatus();
+            SyncSegmentedControls();
+            UpdateBottomReserves();
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "SettingsPage OnAppearing error");
         }
+    }
+
+    protected override void OnDisappearing()
+    {
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _audioService.PropertyChanged -= OnAudioPropertyChanged;
+        base.OnDisappearing();
     }
 
     private View CreateAppearanceCard()
@@ -182,8 +296,8 @@ public class SettingsPage : ContentPage
                     Spacing = AppLayout.SpacingExtraSmall,
                     Children =
                     {
-                        CreateCardTitle("Dark mode"),
-                        CreateCardCaption("Switch between the dark and light glass theme")
+                        CreateCardTitle("Dark Glass Mode"),
+                        CreateCardCaption("Switch between the deep ocean dark glass and crisp light glass themes across the whole listening room.")
                     }
                 }.Column(0),
 
@@ -215,7 +329,7 @@ public class SettingsPage : ContentPage
                             Children =
                             {
                                 CreateCardTitle("Discreet Mode"),
-                                CreateCardCaption("Replace track titles, cast and artwork on lock screens, notifications and media controls")
+                                CreateCardCaption("Replace track titles, cast and artwork on OS lock screens, notifications and media controls.")
                             }
                         }.Column(0),
 
@@ -227,13 +341,12 @@ public class SettingsPage : ContentPage
                     }
                 },
 
+                GlassTheme.HairlineHorizontal(new Thickness(0, 2)),
+
                 CreateFormLabel("Redaction Scope"),
-                new Picker { Title = "Select Redaction Scope" }
-                    .Bind(Picker.ItemsSourceProperty, nameof(SettingsViewModel.DiscreetScopeOptions))
-                    .Bind(Picker.SelectedItemProperty, nameof(SettingsViewModel.DiscreetScopeDisplay))
-                    .Invoke(p => SemanticProperties.SetDescription(p, "Redaction scope"))
-                    .AppThemeBinding(Picker.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark)
-                    .AppThemeBinding(Picker.TitleColorProperty, AppColors.TextTertiaryLight, AppColors.TextSecondaryDark),
+                _discreetScopeSegment,
+
+                GlassTheme.HairlineHorizontal(new Thickness(0, 2)),
 
                 new Grid
                 {
@@ -247,7 +360,7 @@ public class SettingsPage : ContentPage
                             Children =
                             {
                                 CreateFormLabel("Mask Covers In App"),
-                                CreateCardCaption("Cover sensitive artwork with a privacy shield while Discreet Mode is active")
+                                CreateCardCaption("Overlay a privacy shield on sensitive artwork; individual works still have a temporary Reveal toggle on the cover.")
                             }
                         }.Column(0),
 
@@ -281,7 +394,7 @@ public class SettingsPage : ContentPage
                             Children =
                             {
                                 CreateCardTitle("R-18 Shelf Lock"),
-                                CreateCardCaption("Require authentication before viewing R-18 works; automatically re-locks when the app goes to background")
+                                CreateCardCaption("Require authentication before viewing R-18 works or playing mixed R-18 playlists. Automatically re-locks when the app goes to background.")
                             }
                         }.Column(0),
 
@@ -301,14 +414,19 @@ public class SettingsPage : ContentPage
                     .AppThemeBinding(Picker.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark)
                     .AppThemeBinding(Picker.TitleColorProperty, AppColors.TextTertiaryLight, AppColors.TextSecondaryDark),
 
-                new Label { FontSize = AppFontSizes.Caption }
-                    .Bind(Label.TextProperty, nameof(SettingsViewModel.PrivacyStatusText))
-                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
+                new Border
+                {
+                    StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+                    Padding = new Thickness(12, 8),
+                    Content = new Label { FontSize = AppFontSizes.Caption }
+                        .Bind(Label.TextProperty, nameof(SettingsViewModel.PrivacyStatusText))
+                        .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark)
+                }.GlassRecessed(),
 
                 new Label { FontSize = AppFontSizes.Caption }
                     .Bind(Label.TextProperty, nameof(SettingsViewModel.SecureStorageWarning))
                     .Bind(VisualElement.IsVisibleProperty, nameof(SettingsViewModel.IsSecureStorageWarningVisible))
-                    .AppThemeBinding(Label.TextColorProperty, AppColors.WarningLight, AppColors.WarningDark),
+                    .AppThemeBinding(Label.TextColorProperty, AppColors.DangerTextLight, AppColors.DangerTextDark),
 
                 new HorizontalStackLayout
                 {
@@ -327,22 +445,30 @@ public class SettingsPage : ContentPage
         });
     }
 
-    private View CreateIdentityCard()
+    private View CreateAboutCard()
     {
-        return CreateCard(new VerticalStackLayout
+        return CreateCard(new Grid
         {
-            Spacing = AppLayout.SpacingExtraSmall,
-            VerticalOptions = LayoutOptions.Center,
+            ColumnDefinitions = Columns.Define(Star, Auto),
+            ColumnSpacing = AppLayout.SpacingLarge,
             Children =
             {
-                new Label { Text = "Synesthesia Audio", FontSize = AppFontSizes.GroupTitle, FontAttributes = AppFonts.Bold }
-                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark),
-                CreateCardCaption("ASMR \u00B7 Voice drama"),
-                CreateCardCaption(_viewModel.AppVersionText),
+                new VerticalStackLayout
+                {
+                    Spacing = AppLayout.SpacingExtraSmall,
+                    VerticalOptions = LayoutOptions.Center,
+                    Children =
+                    {
+                        CreateCardTitle("About, Name Data & Licences"),
+                        CreateCardCaption($"Synesthesia Audio \u00B7 {_viewModel.AppVersionText}"),
+                        CreateCardCaption("EDRDG JMnedict (CC BY-SA 4.0) freshness date & third-party licence notices.")
+                    }
+                }.Column(0),
 
-                GlassTheme.PillButton("About & Sources", AppFontSizes.Caption)
+                GlassTheme.PillButton("About & Sources \u2192", AppFontSizes.Caption, height: AppLayout.ButtonHeightCompact)
                     .Bind(Button.CommandProperty, nameof(SettingsViewModel.OpenAboutCommand))
-                    .Invoke(b => b.HorizontalOptions = LayoutOptions.Start)
+                    .Invoke(b => b.VerticalOptions = LayoutOptions.Center)
+                    .Column(1)
             }
         });
     }
@@ -357,19 +483,15 @@ public class SettingsPage : ContentPage
         }.Glass();
     }
 
-    private Label CreateCardTitle(string text)
-    {
-        return new Label { Text = text, FontSize = AppFontSizes.GroupTitle, FontAttributes = AppFonts.Bold }
+    private static Label CreateCardTitle(string text) =>
+        new Label { Text = text, FontSize = AppFontSizes.GroupTitle, FontAttributes = AppFonts.Bold }
             .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
-    }
 
-    private Label CreateCardCaption(string text)
-    {
-        return new Label { Text = text, FontSize = AppFontSizes.Caption }
+    private static Label CreateCardCaption(string text) =>
+        new Label { Text = text, FontSize = AppFontSizes.Caption, LineBreakMode = LineBreakMode.WordWrap }
             .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
-    }
 
-    private Label CreateFormLabel(string text) => GlassTheme.FormLabel(text);
+    private static Label CreateFormLabel(string text) => GlassTheme.FormLabel(text);
 
     private View CreateLibrarySourceCard()
     {
@@ -378,35 +500,20 @@ public class SettingsPage : ContentPage
             Spacing = AppLayout.SpacingExtraLarge,
             Children =
             {
-                CreateCardTitle("Library Source"),
-                CreateCardCaption("Choose where your voice works live"),
+                CreateCardTitle("Library Storage Source"),
+                CreateCardCaption("Choose where your voice works live. Local and WebDAV paths are kept separate so switching never overwrites either path."),
 
-                CreateFormLabel("Storage Source"),
-
-                new Picker
-                {
-                    Title = "Select Storage Source",
-                    ItemsSource = new List<string> { Synesthesia_Audio.Core.StorageTypes.Local, Synesthesia_Audio.Core.StorageTypes.WebDav }
-                }
-                .Bind(Picker.SelectedItemProperty, nameof(SettingsViewModel.StorageType))
-                .AppThemeBinding(Picker.TextColorProperty, AppColors.TextFormInputLight, AppColors.TextFormInputDark)
-                .AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.GlassFillSoftLight, AppColors.GlassFillSoftDark),
+                _storageSegment,
 
                 new VerticalStackLayout
                 {
-                    Spacing = AppLayout.SpacingExtraLarge,
+                    Spacing = AppLayout.SpacingLarge,
                     Children =
                     {
                         CreateFormLabel("Base Audio Folder Path"),
-
-                        // Star field, auto button: the path field shrinks on a phone instead of pushing the button off-screen.
                         new Grid
                         {
-                            ColumnDefinitions =
-                            {
-                                new ColumnDefinition(GridLength.Star),
-                                new ColumnDefinition(GridLength.Auto)
-                            },
+                            ColumnDefinitions = Columns.Define(Star, Auto),
                             ColumnSpacing = AppLayout.SpacingLarge,
                             Children =
                             {
@@ -418,14 +525,20 @@ public class SettingsPage : ContentPage
                                     .Bind(Button.CommandProperty, nameof(SettingsViewModel.PickFolderCommand))
                                     .Column(1)
                             }
-                        }
+                        },
+                        new Border
+                        {
+                            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+                            Padding = new Thickness(12, 8),
+                            Content = CreateCardCaption("Direct file playback \u00B7 Supports exporting synesthesia.json sidecars into local work folders. Audio files are never modified.")
+                        }.GlassRecessed()
                     }
                 }
                 .Bind(VisualElement.IsVisibleProperty, nameof(SettingsViewModel.IsLocalSelected)),
 
                 new VerticalStackLayout
                 {
-                    Spacing = AppLayout.SpacingExtraLarge,
+                    Spacing = AppLayout.SpacingLarge,
                     Children =
                     {
                         CreateFormLabel("WebDAV Server URL"),
@@ -436,19 +549,14 @@ public class SettingsPage : ContentPage
                         GlassTheme.FormEntry(placeholder: "WebDAV username")
                             .Bind(Entry.TextProperty, nameof(SettingsViewModel.CloudUsername)),
 
-                        CreateFormLabel("Password / Token"),
+                        CreateFormLabel("Password / Token (OS Secure Store)"),
                         GlassTheme.FormEntry(placeholder: "App-specific password", isPassword: true)
                             .Bind(Entry.TextProperty, nameof(SettingsViewModel.CloudPassword)),
 
                         CreateFormLabel("Remote Library Folder Path"),
-
                         new Grid
                         {
-                            ColumnDefinitions =
-                            {
-                                new ColumnDefinition(GridLength.Star),
-                                new ColumnDefinition(GridLength.Auto)
-                            },
+                            ColumnDefinitions = Columns.Define(Star, Auto),
                             ColumnSpacing = AppLayout.SpacingLarge,
                             Children =
                             {
@@ -462,16 +570,24 @@ public class SettingsPage : ContentPage
                             }
                         },
 
-                        GlassTheme.PillButton("Test Connection", AppFontSizes.Body, accent: true)
+                        new Border
+                        {
+                            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+                            Padding = new Thickness(12, 8),
+                            Content = CreateCardCaption("Read-only cloud streaming via authenticated loopback proxy. Android blocks plain http:// WebDAV servers; sidecar export is unavailable on WebDAV.")
+                        }.GlassRecessed(),
+
+                        GlassTheme.PillButton("Test Connection", AppFontSizes.Body)
                             .Bind(Button.CommandProperty, nameof(SettingsViewModel.TestCloudConnectionCommand))
                             .Invoke(b => b.HorizontalOptions = LayoutOptions.Start)
                     }
                 }
                 .Bind(VisualElement.IsVisibleProperty, nameof(SettingsViewModel.IsWebDavSelected)),
 
+                GlassTheme.HairlineHorizontal(new Thickness(0, 2)),
+
                 GlassTheme.PillButton("Save & Rescan Library", AppFontSizes.BodyBold, accent: true, height: AppLayout.ButtonHeightDefault)
                     .Bind(Button.CommandProperty, nameof(SettingsViewModel.SaveSettingsCommand))
-                    .Invoke(b => b.Margin = new Thickness(0, 4, 0, 0))
             }
         });
     }
@@ -483,26 +599,14 @@ public class SettingsPage : ContentPage
             Spacing = AppLayout.SpacingExtraLarge,
             Children =
             {
-                CreateCardTitle("Translation"),
-                CreateCardCaption("Free Google/Bing chain by default. Switch to your own paid API key for better quality. " +
-                                  "Anything translated — tag names, titles and track titles — is sent to those services, " +
-                                  "so translating is only done for a work you choose, or during a scan when tag " +
-                                  "translation is switched on below."),
+                CreateCardTitle("Translation Provider"),
+                CreateCardCaption("Titles, tags and scripts are sent to the selected provider only when you request translation. Voice actor and circle names are romanized locally and never sent externally."),
 
-                CreateFormLabel("Provider"),
-
-                new Picker
-                {
-                    Title = "Select Translation Provider",
-                    ItemsSource = _viewModel.TranslationProviderOptions
-                }
-                .Bind(Picker.SelectedItemProperty, nameof(SettingsViewModel.TranslationProvider))
-                .AppThemeBinding(Picker.TextColorProperty, AppColors.TextFormInputLight, AppColors.TextFormInputDark)
-                .AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.GlassFillSoftLight, AppColors.GlassFillSoftDark),
+                _providerSegment,
 
                 new VerticalStackLayout
                 {
-                    Spacing = AppLayout.SpacingExtraLarge,
+                    Spacing = AppLayout.SpacingLarge,
                     Children =
                     {
                         CreateFormLabel("API Key"),
@@ -511,10 +615,10 @@ public class SettingsPage : ContentPage
 
                         new VerticalStackLayout
                         {
-                            Spacing = AppLayout.SpacingExtraLarge,
+                            Spacing = AppLayout.SpacingLarge,
                             Children =
                             {
-                                CreateFormLabel("Custom Base URL"),
+                                CreateFormLabel("Custom Base URL (HTTPS required except localhost)"),
                                 GlassTheme.FormEntry(placeholder: "e.g. https://api-free.deepl.com")
                                     .Bind(Entry.TextProperty, nameof(SettingsViewModel.TranslationCustomBaseUrl)),
 
@@ -535,23 +639,22 @@ public class SettingsPage : ContentPage
                 new Label { FontSize = AppFontSizes.Caption, LineBreakMode = LineBreakMode.WordWrap }
                     .Bind(Label.TextProperty, nameof(SettingsViewModel.SecureStorageWarning))
                     .Bind(VisualElement.IsVisibleProperty, nameof(SettingsViewModel.IsSecureStorageWarningVisible))
-                    .AppThemeBinding(Label.TextColorProperty, AppColors.DangerLight, AppColors.DangerDark),
+                    .AppThemeBinding(Label.TextColorProperty, AppColors.DangerTextLight, AppColors.DangerTextDark),
 
                 new HorizontalStackLayout
                 {
                     Spacing = AppLayout.SpacingLarge,
                     Children =
                     {
-                        GlassTheme.PillButton("Save Translation", AppFontSizes.Body, accent: true)
+                        GlassTheme.PillButton("Save Provider", AppFontSizes.Body, accent: true)
                             .Bind(Button.CommandProperty, nameof(SettingsViewModel.SaveTranslationSettingsCommand)),
 
                         GlassTheme.PillButton("Test Translation", AppFontSizes.Body)
                             .Bind(Button.CommandProperty, nameof(SettingsViewModel.TestTranslationCommand))
-                            .Bind(Button.IsEnabledProperty, nameof(SettingsViewModel.IsTestingTranslation), converter: new Converters.InvertedBoolConverter())
+                            .Bind(Button.IsEnabledProperty, nameof(SettingsViewModel.IsTestingTranslation), converter: InvertedBoolConverter.Instance)
                     }
                 },
 
-                // Without visible motion a slow provider looks frozen.
                 new ActivityIndicator { HeightRequest = 20, WidthRequest = 20 }
                     .AppThemeBinding(ActivityIndicator.ColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
                     .Bind(ActivityIndicator.IsRunningProperty, nameof(SettingsViewModel.IsTestingTranslation))
@@ -577,10 +680,8 @@ public class SettingsPage : ContentPage
                     Spacing = AppLayout.SpacingExtraSmall,
                     Children =
                     {
-                        CreateCardTitle("Scraping"),
-                        CreateCardCaption("Translate DLsite tags to English during library scans. This sends the " +
-                                          "unmapped Japanese tags to Google/Bing. Leave it off to keep your library " +
-                                          "local — already-mapped tags still translate without any network call.")
+                        CreateCardTitle("Auto-Translate Unmapped DLsite Tags"),
+                        CreateCardCaption("Off by default to keep library scans local. Already-mapped tags always translate offline from your local dictionary without network calls.")
                     }
                 }
                 .Column(0),
@@ -601,8 +702,8 @@ public class SettingsPage : ContentPage
             Spacing = AppLayout.SpacingExtraLarge,
             Children =
             {
-                CreateCardTitle("Tag & Genre Management"),
-                CreateCardCaption("Maintain the Japanese-to-English tag dictionary used by the library"),
+                CreateCardTitle("Offline Tag Dictionary"),
+                CreateCardCaption("Maintain the local Japanese-to-English tag mappings applied to your library."),
 
                 new FlexLayout
                 {
@@ -610,13 +711,12 @@ public class SettingsPage : ContentPage
                     Direction = Microsoft.Maui.Layouts.FlexDirection.Row,
                     Children =
                     {
-                        GlassTheme.PillButton("Manage Tag Mappings", AppFontSizes.Body, accent: true)
+                        GlassTheme.PillButton("Manage Tag Mappings \u2192", AppFontSizes.Body, accent: true)
                             .Invoke(b => b.Margin = new Thickness(0, 0, AppLayout.SpacingLarge, AppLayout.SpacingSmall))
                             .Invoke(b => b.Clicked += async (_, _) =>
                             {
                                 try
                                 {
-                                    // Guarded so a double click doesn't push the page twice.
                                     await NavigationGuard.RunAsync(() =>
                                         Shell.Current.Navigation.PushAsync(new TagMappingPage(_tagMappingViewModel, _loggerFactory.CreateLogger<TagMappingPage>())));
                                 }
@@ -658,16 +758,31 @@ public class SettingsPage : ContentPage
     {
         return CreateCard(new VerticalStackLayout
         {
-            Spacing = AppLayout.SpacingExtraLarge,
+            Spacing = AppLayout.SpacingLarge,
             Children =
             {
                 CreateCardTitle("Cache Management"),
-                CreateCardCaption("Clear scraped DLsite metadata so it is fetched again on the next scan"),
+                CreateCardCaption("Clear scraped DLsite metadata so works re-fetch on the next scan. Your audio files on disk are never touched."),
 
-                new Button { Text = "Reset RJ Works Cache", HorizontalOptions = LayoutOptions.Start }
-                    .Bind(Button.CommandProperty, nameof(SettingsViewModel.ResetRjCacheCommand))
-                    .AppThemeBinding(Button.TextColorProperty, AppColors.DangerTextLight, AppColors.DangerTextDark)
-                    .AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.DangerBgLight, AppColors.DangerBgDark)
+                new HorizontalStackLayout
+                {
+                    Spacing = 12,
+                    Children =
+                    {
+                        GlassTheme.DangerPill("Reset RJ Works Cache", AppFontSizes.Body, height: AppLayout.ButtonHeightCompact)
+                            .Bind(Button.CommandProperty, nameof(SettingsViewModel.ResetRjCacheCommand))
+                            .Bind(VisualElement.IsEnabledProperty, nameof(SettingsViewModel.CanResetRjCache)),
+
+                        new Label
+                        {
+                            Text = "Unavailable while a scan is running.",
+                            FontSize = AppFontSizes.Caption,
+                            VerticalOptions = LayoutOptions.Center
+                        }
+                        .Bind(VisualElement.IsVisibleProperty, nameof(SettingsViewModel.IsScanningLibrary))
+                        .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark)
+                    }
+                }
             }
         });
     }
@@ -685,8 +800,8 @@ public class SettingsPage : ContentPage
                     Spacing = AppLayout.SpacingExtraSmall,
                     Children =
                     {
-                        CreateCardTitle("Background Stability"),
-                        CreateCardCaption("Exclude app from battery optimizations to prevent audio playback from stopping in the background."),
+                        CreateCardTitle("Background Playback Stability"),
+                        CreateCardCaption("Exclude the app from Android battery optimizations to prevent background audio from stopping."),
                         new HorizontalStackLayout
                         {
                             Spacing = AppLayout.SpacingSmall,
@@ -701,8 +816,7 @@ public class SettingsPage : ContentPage
                             }
                         }
                     }
-                }
-                .Column(0),
+                }.Column(0),
 
                 GlassTheme.PillButton("Configure", AppFontSizes.Body, accent: true)
                     .Bind(Button.CommandProperty, nameof(SettingsViewModel.RequestBatteryExemptionCommand))
@@ -727,13 +841,12 @@ public class SettingsPage : ContentPage
                     Children =
                     {
                         CreateCardTitle("Application Logs"),
-                        CreateCardCaption("Review diagnostics for scans, playback, cloud streaming and scraping"),
+                        CreateCardCaption("Review redacted diagnostics for scans, playback, WebDAV proxy and scraping."),
                         new Label { FontSize = AppFontSizes.Caption }
                             .Bind(Label.TextProperty, nameof(SettingsViewModel.LogSummary))
                             .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark)
                     }
-                }
-                .Column(0),
+                }.Column(0),
 
                 new VerticalStackLayout
                 {
@@ -741,17 +854,15 @@ public class SettingsPage : ContentPage
                     VerticalOptions = LayoutOptions.Center,
                     Children =
                     {
-                        GlassTheme.PillButton("View Logs", AppFontSizes.ButtonMedium, accent: true, height: AppLayout.ButtonHeightCompact)
+                        GlassTheme.PillButton("View Logs \u2192", AppFontSizes.ButtonMedium, accent: true, height: AppLayout.ButtonHeightCompact)
                             .Bind(Button.CommandProperty, nameof(SettingsViewModel.ViewLogsCommand))
-                            // Fills its column rather than a fixed width so it shrinks on narrow layouts.
                             .Invoke(b => b.HorizontalOptions = LayoutOptions.Fill),
 
                         GlassTheme.PillButton("Copy Logs", AppFontSizes.ButtonMedium, height: AppLayout.ButtonHeightCompact)
                             .Bind(Button.CommandProperty, nameof(SettingsViewModel.CopyLogsCommand))
                             .Invoke(b => b.HorizontalOptions = LayoutOptions.Fill)
                     }
-                }
-                .Column(1)
+                }.Column(1)
             }
         });
     }
@@ -762,7 +873,6 @@ public class SettingsPage : ContentPage
         return true;
     }
 
-    // Static so the fire-and-forget back navigation doesn't depend on the page still being alive.
     private static async Task GoBackAsync(ILogger logger)
     {
         try

@@ -37,7 +37,23 @@ public partial class AlbumViewModel : BaseViewModel
 
     private List<ExtraFileItem> _discoveredExtras = new();
     private CancellationTokenSource? _extrasCts;
+    private IDispatcherTimer? _cooldownTimer;
     private bool _eventsAttached;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TranslateButtonText))]
+    [NotifyPropertyChangedFor(nameof(CanTranslate))]
+    private int _translateCooldownSeconds;
+
+    public bool CanTranslate => !IsBusy && TranslateCooldownSeconds <= 0;
+
+    public string TranslateButtonText =>
+        IsBusy ? "Translating\u2026" :
+        TranslateCooldownSeconds > 0 ? $"Cooldown {TranslateCooldownSeconds}s" :
+        "Translate";
+
+    public string TranslationScopeNote =>
+        $"Titles & scenes use {_translationService.ActiveProviderName}. Cast & circle names stay local.";
 
     public IReadOnlyList<ExtraFileItem> DiscoveredExtras => _discoveredExtras;
 
@@ -233,6 +249,8 @@ public partial class AlbumViewModel : BaseViewModel
     public void Activate()
     {
         AttachEvents();
+        SyncTranslationCooldown();
+        OnPropertyChanged(nameof(TranslationScopeNote));
         if (Album != null && _discoveredExtras.Count == 0)
         {
             if (Album.ExtrasScanned)
@@ -252,6 +270,7 @@ public partial class AlbumViewModel : BaseViewModel
 
     public void Cleanup()
     {
+        StopCooldownTimer();
         if (_eventsAttached)
         {
             DiscreetMode.DiscreetStateChanged -= _discreetChangedHandler;
@@ -261,6 +280,50 @@ public partial class AlbumViewModel : BaseViewModel
         _extrasCts?.Cancel();
         _extrasCts?.Dispose();
         _extrasCts = null;
+    }
+
+    private void SyncTranslationCooldown()
+    {
+        var remaining = _translationService.RateLimitRemaining;
+        if (remaining is { TotalSeconds: > 0 })
+        {
+            TranslateCooldownSeconds = (int)Math.Ceiling(remaining.Value.TotalSeconds);
+            StartCooldownTimer();
+        }
+        else
+        {
+            TranslateCooldownSeconds = 0;
+            StopCooldownTimer();
+        }
+    }
+
+    private void StartCooldownTimer()
+    {
+        if (_cooldownTimer != null) return;
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher == null) return;
+
+        _cooldownTimer = dispatcher.CreateTimer();
+        _cooldownTimer.Interval = TimeSpan.FromSeconds(1);
+        _cooldownTimer.Tick += (_, _) =>
+        {
+            var rem = _translationService.RateLimitRemaining;
+            if (rem is { TotalSeconds: > 0 })
+                TranslateCooldownSeconds = (int)Math.Ceiling(rem.Value.TotalSeconds);
+            else
+            {
+                TranslateCooldownSeconds = 0;
+                StopCooldownTimer();
+            }
+        };
+        _cooldownTimer.Start();
+    }
+
+    private void StopCooldownTimer()
+    {
+        if (_cooldownTimer == null) return;
+        _cooldownTimer.Stop();
+        _cooldownTimer = null;
     }
 
     private void LoadExtrasForAlbum(WorkMetadata? work)
@@ -392,6 +455,8 @@ public partial class AlbumViewModel : BaseViewModel
         var token = _translateCts.Token;
 
         IsBusy = true;
+        OnPropertyChanged(nameof(CanTranslate));
+        OnPropertyChanged(nameof(TranslateButtonText));
         try
         {
             _translationService.ClearError();
@@ -403,8 +468,11 @@ public partial class AlbumViewModel : BaseViewModel
             OnPropertyChanged(nameof(GenreTags));
 
             if (_translationService.RateLimitRemaining is { } cooldown)
+            {
+                SyncTranslationCooldown();
                 await _dialog.AlertAsync("Please wait",
                     $"Too many translations at once. Try again in {(int)Math.Ceiling(cooldown.TotalSeconds)} seconds.", "OK");
+            }
             else if (_translationService.LastError != null)
                 await _dialog.AlertAsync("Translation", _translationService.LastError, "OK");
         }
@@ -420,6 +488,9 @@ public partial class AlbumViewModel : BaseViewModel
         finally
         {
             IsBusy = false;
+            SyncTranslationCooldown();
+            OnPropertyChanged(nameof(CanTranslate));
+            OnPropertyChanged(nameof(TranslateButtonText));
         }
     }
 

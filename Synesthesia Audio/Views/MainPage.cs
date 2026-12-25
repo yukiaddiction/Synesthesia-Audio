@@ -2,13 +2,14 @@ using System.ComponentModel;
 using CommunityToolkit.Maui.Markup;
 using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Controls.Shapes;
-using Synesthesia_Audio.ViewModels;
-using Synesthesia_Audio.Models;
-using static CommunityToolkit.Maui.Markup.GridRowsColumns;
-using Synesthesia_Audio.Styles;
+using Microsoft.Maui.Layouts;
 using Synesthesia_Audio.Converters;
+using Synesthesia_Audio.Models;
 using Synesthesia_Audio.Services;
+using Synesthesia_Audio.Styles;
+using Synesthesia_Audio.ViewModels;
 using Synesthesia_Audio.Views.Components;
+using static CommunityToolkit.Maui.Markup.GridRowsColumns;
 
 namespace Synesthesia_Audio.Views;
 
@@ -16,37 +17,50 @@ public class MainPage : ContentPage
 {
     private readonly CollectionView _collectionView;
     private readonly MainViewModel _viewModel;
+    private readonly AudioService _audioService;
     private readonly Label _subtitleLabel;
-    private GlassScaffold? _scaffold;
+    private readonly GlassSegmentedControl _ageSegment;
+    private readonly AlbumPreviewPane _previewPane;
+    private readonly GlassScaffold _scaffold;
     private bool _notificationPermissionChecked;
     private bool _initialized;
 
     private readonly ILogger<MainPage> _logger;
 
-    public MainPage(MainViewModel viewModel, Services.AudioService audioService, ILogger<MainPage> logger)
+    public MainPage(MainViewModel viewModel, AudioService audioService, ILogger<MainPage> logger)
     {
         _logger = logger;
         _viewModel = viewModel;
+        _audioService = audioService;
 
-        // Required: without it every binding resolves against null and OnAppearing never initialises the
-        // view model, so the library silently stays empty.
         BindingContext = viewModel;
         var continueStrip = BuildContinueListeningStrip(viewModel);
 
         _collectionView = new CollectionView
         {
-            // A blank area reads as a broken screen rather than a search with no matches.
-            EmptyView = new Label
+            EmptyView = new VerticalStackLayout
             {
-                Text = "No works to show on this shelf",
-                FontSize = AppFontSizes.Body,
-                HorizontalTextAlignment = TextAlignment.Center,
+                Spacing = AppLayout.SpacingLarge,
                 VerticalOptions = LayoutOptions.Center,
-                HorizontalOptions = LayoutOptions.Center
-            }
-                .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
-
-            // Every AlbumCardView has a fixed uniform height, so MeasureFirstItem prevents stale recycled heights on Android.
+                HorizontalOptions = LayoutOptions.Center,
+                Padding = new Thickness(24),
+                Children =
+                {
+                    new Label
+                    {
+                        Text = "No works match these filters",
+                        FontSize = AppFontSizes.GroupTitle,
+                        FontAttributes = AppFonts.Bold,
+                        HorizontalTextAlignment = TextAlignment.Center
+                    }.AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark),
+                    new Label
+                    {
+                        Text = "Try switching the Age Scope or clearing Source, Status, or Search filters.",
+                        FontSize = AppFontSizes.Body,
+                        HorizontalTextAlignment = TextAlignment.Center
+                    }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark)
+                }
+            },
             ItemSizingStrategy = ItemSizingStrategy.MeasureFirstItem,
             ItemsLayout = new GridItemsLayout(2, ItemsLayoutOrientation.Vertical),
             ItemTemplate = new DataTemplate(() => new AlbumCardView(viewModel, () => _scaffold?.IsWide ?? false, audioService))
@@ -55,70 +69,160 @@ public class MainPage : ContentPage
         this.Bind(ContentPage.TitleProperty, nameof(MainViewModel.Title));
         Shell.SetNavBarIsVisible(this, false);
 
-        var scaffold = new GlassScaffold("Voice Works");
-        _scaffold = scaffold;
-        _subtitleLabel = scaffold.SubtitleLabel;
-        scaffold.TitleLabel.Bind(Label.TextProperty, nameof(MainViewModel.Title));
+        _scaffold = new GlassScaffold("Voice Works", showBottomNav: true);
+        _subtitleLabel = _scaffold.SubtitleLabel;
+        _scaffold.TitleLabel.Bind(Label.TextProperty, nameof(MainViewModel.Title));
 
-        var lockR18Button = GlassTheme.IconButton("\uD83D\uDD12", AppFontSizes.ButtonLarge)
-            .Bind(Button.CommandProperty, nameof(MainViewModel.LockR18Command))
-            .Bind(VisualElement.IsVisibleProperty, $"{nameof(MainViewModel.DiscreetMode)}.{nameof(DiscreetModeService.IsR18Unlocked)}")
-            .Invoke(b => b.AutomationId = "LockR18Button");
-        ToolTipProperties.SetText(lockR18Button, "Lock R-18 shelf");
-        SemanticProperties.SetDescription(lockR18Button, "Lock R-18 shelf");
-
-        var discreetButton = GlassTheme.IconButton(string.Empty, AppFontSizes.ButtonLarge)
-            .Bind(Button.TextProperty, $"{nameof(MainViewModel.DiscreetMode)}.{nameof(DiscreetModeService.QuickToggleIcon)}")
-            .Bind(ToolTipProperties.TextProperty, $"{nameof(MainViewModel.DiscreetMode)}.{nameof(DiscreetModeService.QuickToggleTooltip)}")
-            .Bind(Button.CommandProperty, nameof(MainViewModel.ToggleDiscreetModeCommand))
-            .Invoke(b => b.AutomationId = "DiscreetModeButton");
-        SemanticProperties.SetDescription(discreetButton, "Toggle discreet mode");
-
-        var sortButton = GlassTheme.IconButton("\u21C5", AppFontSizes.ButtonLarge)
-            .Bind(Button.CommandProperty, nameof(MainViewModel.ShowSortOptionsCommand))
-            .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasFolderSelected))
-            .Invoke(b => b.AutomationId = "SortButton");
-        ToolTipProperties.SetText(sortButton, "Sort shelf");
-        SemanticProperties.SetDescription(sortButton, "Sort shelf");
-        SemanticProperties.SetHint(sortButton, "Opens the sort options");
-
-        var rescanButton = GlassTheme.IconButton("\u27F3", AppFontSizes.ButtonLarge)
+        // Shelf-specific action only; global Discreet & R-18 Lock live in the persistent Shell/Sidebar.
+        var rescanButton = GlassTheme.PillButton("\u27F3 Rescan", AppFontSizes.Caption, height: 34)
             .Bind(Button.CommandProperty, nameof(MainViewModel.ScanLibraryCommand))
             .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasFolderSelected))
-            .Invoke(b => b.AutomationId = "RescanButton");
-        ToolTipProperties.SetText(rescanButton, "Rescan shelf");
-        SemanticProperties.SetDescription(rescanButton, "Rescan shelf");
-        SemanticProperties.SetHint(rescanButton, "Scans the selected folder again");
+            .Bind(VisualElement.IsEnabledProperty, nameof(MainViewModel.IsScanning), converter: InvertedBoolConverter.Instance)
+            .Invoke(b =>
+            {
+                b.Padding = new Thickness(12, 0);
+                b.AutomationId = "RescanButton";
+                ToolTipProperties.SetText(b, "Rescan shelf");
+                SemanticProperties.SetDescription(b, "Rescan shelf");
+            });
+        _scaffold.Actions.Add(rescanButton);
 
-        scaffold.Actions.Add(lockR18Button);
-        scaffold.Actions.Add(discreetButton);
-        scaffold.Actions.Add(sortButton);
-        scaffold.Actions.Add(rescanButton);
+        // Inline scan progress banner docked below the app bar (never overlaps the player dock).
+        var scanBanner = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+            Margin = new Thickness(16, 2, 16, 6),
+            Padding = new Thickness(14, 10),
+            Content = new Grid
+            {
+                ColumnDefinitions = Columns.Define(Star, Auto),
+                ColumnSpacing = AppLayout.SpacingLarge,
+                Children =
+                {
+                    new VerticalStackLayout
+                    {
+                        Spacing = AppLayout.SpacingSmall,
+                        VerticalOptions = LayoutOptions.Center,
+                        Children =
+                        {
+                            new Label { FontSize = AppFontSizes.Caption, LineBreakMode = LineBreakMode.TailTruncation }
+                                .Bind(Label.TextProperty, nameof(MainViewModel.ScanProgressText))
+                                .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark),
+                            new ProgressBar { HeightRequest = AppLayout.ProgressBarHeight }
+                                .Bind(ProgressBar.ProgressProperty, nameof(MainViewModel.ScanProgress))
+                                .AppThemeBinding(ProgressBar.ProgressColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
+                        }
+                    }.Column(0),
+                    GlassTheme.PillButton("Cancel", AppFontSizes.Caption, height: 30)
+                        .Bind(Button.CommandProperty, nameof(MainViewModel.CancelScanCommand))
+                        .Invoke(b => SemanticProperties.SetDescription(b, "Cancel library scan"))
+                        .Invoke(b => b.VerticalOptions = LayoutOptions.Center)
+                        .Column(1)
+                }
+            }
+        }
+        .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.IsScanStatusVisible))
+        .Glass(strong: true, elevated: true);
+
+        // Unified Shelf Filter Deck: Age Scope + Search + Source + Status + Sort + Clear grouped together.
+        _ageSegment = new GlassSegmentedControl(
+            28,
+            (MainViewModel.FilterAllAge, "All Age", () => _ = SelectShelfFilterAsync(MainViewModel.FilterAllAge)),
+            (MainViewModel.FilterAll, "All", () => _ = SelectShelfFilterAsync(MainViewModel.FilterAll)),
+            (MainViewModel.FilterR18, "R-18", () => _ = SelectShelfFilterAsync(MainViewModel.FilterR18)));
 
         var searchBar = new SearchBar
         {
-            Placeholder = "Search works, cast, circles\u2026",
-            BackgroundColor = Colors.Transparent
+            Placeholder = "Search works, cast, circles, RJ\u2026",
+            BackgroundColor = Colors.Transparent,
+            HeightRequest = 38
         }
         .Bind(SearchBar.TextProperty, nameof(MainViewModel.SearchText))
-        .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasFolderSelected))
         .AppThemeBinding(SearchBar.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark)
         .AppThemeBinding(SearchBar.PlaceholderColorProperty, AppColors.TextTertiaryLight, AppColors.TextSecondaryDark);
 
-        // Screen readers don't reliably announce the placeholder, so the field's purpose is stated explicitly.
         SemanticProperties.SetDescription(searchBar, "Search the shelf");
-        SemanticProperties.SetHint(searchBar, "Filters works by title, cast, circle or genre as you type");
-        var searchPill = new Border
+        SemanticProperties.SetHint(searchBar, "Filters works by title, cast, circle, RJ code or genre");
+        SearchHost = searchBar;
+
+        var searchWell = new Border
         {
             StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassPillRadius },
-            Margin = new Thickness(16, 0, 16, 8),
             Padding = new Thickness(4, 0),
+            MinimumWidthRequest = 180,
+            HorizontalOptions = LayoutOptions.Fill,
             Content = searchBar
+        }.GlassRecessed();
+
+        var facetRow = new FlexLayout
+        {
+            Wrap = FlexWrap.Wrap,
+            Direction = FlexDirection.Row,
+            AlignItems = FlexAlignItems.Center,
+            Children =
+            {
+                GlassTheme.PillButton("Source: All", AppFontSizes.Caption, height: 30)
+                    .Bind(Button.TextProperty, nameof(MainViewModel.SourceFilterLabel))
+                    .Bind(Button.CommandProperty, nameof(MainViewModel.ShowSourceFilterOptionsCommand))
+                    .Invoke(b => b.Padding = new Thickness(12, 0))
+                    .Margin(new Thickness(0, 0, 6, 4)),
+
+                GlassTheme.PillButton("Status: All", AppFontSizes.Caption, height: 30)
+                    .Bind(Button.TextProperty, nameof(MainViewModel.StatusFilterLabel))
+                    .Bind(Button.CommandProperty, nameof(MainViewModel.ShowStatusFilterOptionsCommand))
+                    .Invoke(b => b.Padding = new Thickness(12, 0))
+                    .Margin(new Thickness(0, 0, 6, 4)),
+
+                GlassTheme.PillButton("Sort: Title A-Z", AppFontSizes.Caption, height: 30)
+                    .Bind(Button.TextProperty, nameof(MainViewModel.SortButtonLabel))
+                    .Bind(Button.CommandProperty, nameof(MainViewModel.ShowSortOptionsCommand))
+                    .Invoke(b =>
+                    {
+                        b.Padding = new Thickness(12, 0);
+                        b.AutomationId = "SortButton";
+                    })
+                    .Margin(new Thickness(0, 0, 6, 4)),
+
+                GlassTheme.PillButton("Clear", AppFontSizes.Caption, height: 30)
+                    .Bind(Button.TextProperty, nameof(MainViewModel.ClearFiltersButtonText))
+                    .Bind(Button.CommandProperty, nameof(MainViewModel.ClearSecondaryFiltersCommand))
+                    .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasActiveSecondaryFilters))
+                    .Invoke(b => b.Padding = new Thickness(12, 0))
+                    .Margin(new Thickness(0, 0, 0, 4))
+            }
+        };
+
+        var deckTopRow = new FlexLayout
+        {
+            Wrap = FlexWrap.Wrap,
+            Direction = FlexDirection.Row,
+            JustifyContent = FlexJustify.SpaceBetween,
+            AlignItems = FlexAlignItems.Center,
+            Children =
+            {
+                _ageSegment.Margin(new Thickness(0, 0, 8, 6)),
+                searchWell.Invoke(s => FlexLayout.SetGrow(s, 1f)).Margin(new Thickness(0, 0, 0, 6))
+            }
+        };
+
+        var filterDeck = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassBarRadius },
+            Margin = new Thickness(16, 2, 16, 8),
+            Padding = new Thickness(12, 10, 12, 6),
+            Content = new VerticalStackLayout
+            {
+                Spacing = 4,
+                Children =
+                {
+                    deckTopRow,
+                    GlassTheme.HairlineHorizontal(new Thickness(0, 2, 0, 6)),
+                    facetRow
+                }
+            }
         }
         .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasFolderSelected))
         .Glass();
-
-        SearchHost = searchBar;
 
         var emptyState = new Border
         {
@@ -152,7 +256,7 @@ public class MainPage : ContentPage
 
                     new Label
                     {
-                        Text = "Point the app at a folder of voice works and the shelf fills itself. Covers, cast, circles and scenes come from DLsite, or from the folders themselves.",
+                        Text = "Point the app at a local or WebDAV folder of voice works and the shelf fills itself. Covers, cast, circles and scenes come from DLsite, Booth, sidecars, or the folders themselves.",
                         FontSize = AppFontSizes.Body,
                         HorizontalTextAlignment = TextAlignment.Center,
                         Margin = new Thickness(0, 2, 0, 14)
@@ -165,146 +269,97 @@ public class MainPage : ContentPage
                 }
             }
         }
-        .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasFolderSelected), converter: new InvertedBoolConverter())
+        .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasFolderSelected), converter: InvertedBoolConverter.Instance)
         .Glass(strong: true, elevated: true);
 
-        var scanToast = new Border
-        {
-            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
-            VerticalOptions = LayoutOptions.End,
-            HorizontalOptions = LayoutOptions.Fill,
-            Margin = new Thickness(16, 0, 16, AppLayout.PlayerReserve),
-            Padding = new Thickness(14, 10),
-            Content = new Grid
-            {
-                ColumnDefinitions = Columns.Define(Star, Auto),
-                ColumnSpacing = AppLayout.SpacingLarge,
-                Children =
-                {
-                    new VerticalStackLayout
-                    {
-                        Spacing = AppLayout.SpacingSmall,
-                        VerticalOptions = LayoutOptions.Center,
-                        Children =
-                        {
-                            new Label { FontSize = AppFontSizes.Caption, HorizontalTextAlignment = TextAlignment.Start }
-                                .Bind(Label.TextProperty, nameof(MainViewModel.ScanProgressText))
-                                .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
+        _previewPane = new AlbumPreviewPane { IsVisible = false };
 
-                            new ProgressBar { HeightRequest = AppLayout.ProgressBarHeight }
-                                .Bind(ProgressBar.ProgressProperty, nameof(MainViewModel.ScanProgress))
-                                .AppThemeBinding(ProgressBar.ProgressColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
-                        }
-                    }.Column(0),
-
-                    GlassTheme.PillButton("Cancel", AppFontSizes.Caption, height: 30)
-                        .Bind(Button.CommandProperty, nameof(MainViewModel.CancelScanCommand))
-                        .Invoke(b => SemanticProperties.SetDescription(b, "Cancel library scan"))
-                        .Invoke(b => b.VerticalOptions = LayoutOptions.Center)
-                        .Column(1)
-                }
-            }
-        }
-        .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.IsScanStatusVisible))
-        .Glass(strong: true, elevated: true);
-
-        var previewPane = new AlbumPreviewPane { IsVisible = false };
-        PreviewPane = previewPane;
-
-        // The preview column is zero-width while compact so the album grid gets the full width.
         var contentGrid = new Grid
         {
+            Padding = new Thickness(12, 0, 12, 0),
             ColumnDefinitions = Columns.Define(Star, new GridLength(0)),
-            ColumnSpacing = AppLayout.SpacingSection,
+            ColumnSpacing = 0,
             Children =
             {
                 _collectionView
                     .Bind(CollectionView.ItemsSourceProperty, nameof(MainViewModel.Albums))
                     .Bind(CollectionView.IsVisibleProperty, nameof(MainViewModel.HasFolderSelected))
-                    .Bind(View.MarginProperty,
-                        path: nameof(audioService.CurrentTrack),
-                        source: audioService,
-                        convert: (Track? track) => track != null
-                            ? new Thickness(0, 0, 0, AppLayout.PlayerReserve)
-                            : new Thickness(0, 0, 0, 16))
                     .Column(0),
 
                 emptyState.Column(0),
-                previewPane
-                    .Bind(View.MarginProperty,
-                        path: nameof(audioService.CurrentTrack),
-                        source: audioService,
-                        convert: (Track? track) => track != null
-                            ? new Thickness(0, 0, 0, AppLayout.PlayerReserve)
-                            : new Thickness(0, 0, 0, 16))
-                    .Column(1)
+                _previewPane.Column(1)
             }
         };
-
-        var filterBar = new HorizontalStackLayout
-        {
-            Spacing = AppLayout.SpacingSmall,
-            Margin = new Thickness(16, 0, 16, 8),
-            Children =
-            {
-                GlassTheme.PillButton("Source: All", AppFontSizes.Caption, height: 30)
-                    .Bind(Button.TextProperty, nameof(MainViewModel.SourceFilterLabel))
-                    .Bind(Button.CommandProperty, nameof(MainViewModel.ShowSourceFilterOptionsCommand)),
-
-                GlassTheme.PillButton("Status: All", AppFontSizes.Caption, height: 30)
-                    .Bind(Button.TextProperty, nameof(MainViewModel.StatusFilterLabel))
-                    .Bind(Button.CommandProperty, nameof(MainViewModel.ShowStatusFilterOptionsCommand))
-            }
-        }
-        .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasFolderSelected));
 
         var body = new Grid
         {
             RowDefinitions = Rows.Define(Auto, Auto, Auto, Star),
             Children =
             {
-                searchPill.Row(0),
-                filterBar.Row(1),
+                scanBanner.Row(0),
+                filterDeck.Row(1),
                 continueStrip.Row(2),
                 contentGrid.Row(3)
             }
         };
 
         var cacheService = IPlatformApplication.Current!.Services!.GetRequiredService<LibraryCacheService>();
-        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, cacheService) } };
+        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, cacheService, aboveBottomNav: true) } };
         var dockHost = new Grid { Children = { new TransportDock(audioService, cacheService) }, IsVisible = false };
 
-        contentGrid.ColumnSpacing = 0;
-
-        scaffold.LayoutModeChanged += (_, wide) =>
+        _scaffold.LayoutModeChanged += (_, wide) =>
         {
             contentGrid.ColumnDefinitions[1].Width = wide
                 ? new GridLength(AppBreakpoints.PreviewPaneWidth)
                 : new GridLength(0);
             contentGrid.ColumnSpacing = wide ? AppLayout.SpacingSection : 0;
 
-            previewPane.IsVisible = wide;
+            _previewPane.IsVisible = wide;
             compactPlayerHost.IsVisible = !wide;
             dockHost.IsVisible = wide;
 
-            if (wide)
-                SelectFirstIfNone();
+            UpdateBottomReserves();
+            if (wide) SelectFirstIfNone();
         };
 
-        scaffold.SetBody(body);
-        scaffold.AddOverlay(scanToast);
-        scaffold.AddOverlay(compactPlayerHost);
-        scaffold.AddOverlay(dockHost);
+        _scaffold.SetBody(body);
+        _scaffold.AddOverlay(compactPlayerHost);
+        _scaffold.AddOverlay(dockHost);
 
-        Content = scaffold;
+        Content = _scaffold;
 
+        SyncAgeSegment();
         UpdateSubtitle();
+        UpdateBottomReserves();
+    }
+
+    private async Task SelectShelfFilterAsync(string filter)
+    {
+        await _viewModel.TrySelectFilterAsync(filter);
+        SyncAgeSegment();
+    }
+
+    private void SyncAgeSegment()
+    {
+        var locked = _viewModel.DiscreetMode.IsR18LockedNow;
+        _ageSegment.UpdateLabel(MainViewModel.FilterAll, locked ? "All \uD83D\uDD12" : "All");
+        _ageSegment.UpdateLabel(MainViewModel.FilterR18, locked ? "R-18 \uD83D\uDD12" : "R-18");
+        _ageSegment.SetActive(_viewModel.SelectedFilter);
+    }
+
+    private void UpdateBottomReserves()
+    {
+        var hasPlayer = _audioService.CurrentTrack != null;
+        double bottom = _scaffold.IsWide
+            ? (hasPlayer ? AppLayout.PlayerReserveDesktop : 16)
+            : (hasPlayer ? AppLayout.PlayerReserveCompactWithNav : AppLayout.BottomNavReserve);
+
+        _collectionView.Margin = new Thickness(0, 0, 0, bottom);
+        _previewPane.Margin = new Thickness(0, 0, 0, bottom);
     }
 
     private static View BuildContinueListeningStrip(MainViewModel viewModel)
     {
-        // Horizontal ScrollView + BindableLayout (capped at 10 items) avoids nested CollectionView overhead
-        // and Android GridLayoutManager header span desyncs.
         var itemsStack = new HorizontalStackLayout
         {
             Spacing = 12,
@@ -316,8 +371,8 @@ public class MainPage : ContentPage
             {
                 StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
                 StrokeThickness = 0,
-                WidthRequest = 68,
-                HeightRequest = 68,
+                WidthRequest = 62,
+                HeightRequest = 62,
                 Padding = 0,
                 BackgroundColor = AppColors.CoverPlaceholder,
                 Content = new Grid
@@ -331,7 +386,7 @@ public class MainPage : ContentPage
                 }
             };
 
-            var title = new Label { FontSize = AppFontSizes.BodyBold, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
+            var title = new Label { FontSize = AppFontSizes.BodyBold, FontAttributes = AppFonts.Bold, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
                 .Bind(Label.TextProperty, nameof(ContinueListeningItem.Title))
                 .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
 
@@ -343,14 +398,30 @@ public class MainPage : ContentPage
                 .Bind(ProgressBar.ProgressProperty, nameof(ContinueListeningItem.ProgressRatio))
                 .AppThemeBinding(ProgressBar.ProgressColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
 
+            var playCue = new Border
+            {
+                StrokeShape = new RoundRectangle { CornerRadius = 14 },
+                StrokeThickness = 0,
+                WidthRequest = 28,
+                HeightRequest = 28,
+                VerticalOptions = LayoutOptions.Center,
+                Content = new Label
+                {
+                    Text = "\u25B6",
+                    FontSize = 11,
+                    HorizontalTextAlignment = TextAlignment.Center,
+                    VerticalTextAlignment = TextAlignment.Center
+                }.AppThemeBinding(Label.TextColorProperty, Colors.White, AppColors.TextPrimaryLight)
+            }.AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark);
+
             var card = new Border
             {
                 StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassCardRadius },
-                WidthRequest = 264,
+                WidthRequest = 276,
                 Padding = new Thickness(10),
                 Content = new Grid
                 {
-                    ColumnDefinitions = Columns.Define(Auto, Star),
+                    ColumnDefinitions = Columns.Define(Auto, Star, Auto),
                     ColumnSpacing = 10,
                     Children =
                     {
@@ -360,7 +431,8 @@ public class MainPage : ContentPage
                             Spacing = 4,
                             VerticalOptions = LayoutOptions.Center,
                             Children = { title, subtitle, bar }
-                        }.Column(1)
+                        }.Column(1),
+                        playCue.Column(2)
                     }
                 }
             }.Glass();
@@ -377,14 +449,14 @@ public class MainPage : ContentPage
         {
             Orientation = ScrollOrientation.Horizontal,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Never,
-            HeightRequest = 96,
+            HeightRequest = 86,
             Content = itemsStack
         };
 
         return new VerticalStackLayout
         {
             Spacing = 6,
-            Margin = new Thickness(12, 0, 12, 8),
+            Margin = new Thickness(16, 0, 16, 8),
             Children =
             {
                 GlassTheme.SectionLabel("CONTINUE LISTENING"),
@@ -394,10 +466,7 @@ public class MainPage : ContentPage
         .Bind(VisualElement.IsVisibleProperty, nameof(MainViewModel.HasContinueListening));
     }
 
-    /// <summary>Exposed so the Ctrl+F shortcut can focus it.</summary>
     public SearchBar? SearchHost { get; }
-
-    private AlbumPreviewPane PreviewPane { get; }
 
     private void SelectFirstIfNone()
     {
@@ -407,13 +476,25 @@ public class MainPage : ContentPage
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        // Albums is replaced wholesale on refresh, so watch the property rather than a collection instance.
         if (e.PropertyName is nameof(MainViewModel.Albums) or nameof(MainViewModel.SelectedFilter) or nameof(MainViewModel.SortOption))
         {
             UpdateSubtitle();
-            if (_scaffold?.IsWide == true)
+            SyncAgeSegment();
+            if (_scaffold.IsWide)
                 SelectFirstIfNone();
         }
+    }
+
+    private void OnDiscreetPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(DiscreetModeService.IsR18LockedNow) or nameof(DiscreetModeService.IsR18LockEnabled) or nameof(DiscreetModeService.IsR18Unlocked))
+            MainThread.BeginInvokeOnMainThread(SyncAgeSegment);
+    }
+
+    private void OnAudioPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AudioService.CurrentTrack))
+            MainThread.BeginInvokeOnMainThread(UpdateBottomReserves);
     }
 
     private void UpdateSubtitle()
@@ -439,12 +520,16 @@ public class MainPage : ContentPage
 
         UiEvents.FocusSearchRequested += OnFocusSearchRequested;
 
-        // Subscribed per appearance, not in the constructor: the view model is a singleton and would otherwise
-        // keep a re-created window's old UI tree alive.
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        _viewModel.DiscreetMode.PropertyChanged -= OnDiscreetPropertyChanged;
+        _viewModel.DiscreetMode.PropertyChanged += OnDiscreetPropertyChanged;
+        _audioService.PropertyChanged -= OnAudioPropertyChanged;
+        _audioService.PropertyChanged += OnAudioPropertyChanged;
 
-        // Once per page instance, so returning to the library doesn't re-prompt for permission or re-initialise.
+        SyncAgeSegment();
+        UpdateBottomReserves();
+
         try
         {
             if (!_notificationPermissionChecked)
@@ -452,9 +537,7 @@ public class MainPage : ContentPage
                 _notificationPermissionChecked = true;
                 var status = await Permissions.CheckStatusAsync<Permissions.PostNotifications>();
                 if (status != PermissionStatus.Granted)
-                {
                     await Permissions.RequestAsync<Permissions.PostNotifications>();
-                }
             }
         }
         catch (Exception ex) { _logger.LogWarning(ex, "Notification permission request failed"); }
@@ -468,8 +551,8 @@ public class MainPage : ContentPage
             }
 
             UpdateSubtitle();
+            SyncAgeSegment();
 
-            // A launch intent's album request can only be honoured once the library is loaded.
             if (IPlatformApplication.Current?.Services?.GetService<StartupNavigation>() is { } startupNavigation)
             {
                 var navigationService = IPlatformApplication.Current?.Services?.GetService<INavigationService>();
@@ -488,6 +571,8 @@ public class MainPage : ContentPage
         base.OnDisappearing();
         UiEvents.FocusSearchRequested -= OnFocusSearchRequested;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel.DiscreetMode.PropertyChanged -= OnDiscreetPropertyChanged;
+        _audioService.PropertyChanged -= OnAudioPropertyChanged;
     }
 
     private void OnFocusSearchRequested()
@@ -504,14 +589,12 @@ public class MainPage : ContentPage
         base.OnSizeAllocated(width, height);
         if (width <= 0) return;
 
-        // In wide mode the grid only gets what's left after the sidebar, the preview pane and 48px of gutters.
         var available = width;
         if (AppBreakpoints.IsWide(width))
             available -= AppBreakpoints.SidebarWidth + AppBreakpoints.PreviewPaneWidth + 48;
 
         var span = available > 900 ? 4 : available > 640 ? 3 : 2;
 
-        // Runs on every resize frame; replacing the layout would rebuild the grid and lose the scroll position.
         if (_collectionView.ItemsLayout is GridItemsLayout grid)
         {
             if (grid.Span == span) return;

@@ -1,8 +1,10 @@
+using System.ComponentModel;
 using CommunityToolkit.Maui.Markup;
 using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Controls.Shapes;
-using Synesthesia_Audio.ViewModels;
+using Microsoft.Maui.Layouts;
 using Synesthesia_Audio.Styles;
+using Synesthesia_Audio.ViewModels;
 using Synesthesia_Audio.Views.Components;
 using static CommunityToolkit.Maui.Markup.GridRowsColumns;
 
@@ -12,6 +14,8 @@ public class LogViewerPage : ContentPage
 {
     private readonly LogViewerViewModel _viewModel;
     private readonly CollectionView _logList;
+    private readonly GlassSegmentedControl _modeSegment;
+    private readonly GlassSegmentedControl _levelSegment;
     private readonly ILogger<LogViewerPage> _logger;
 
     public LogViewerPage(LogViewerViewModel viewModel, ILogger<LogViewerPage> logger)
@@ -22,51 +26,50 @@ public class LogViewerPage : ContentPage
         this.Bind(ContentPage.TitleProperty, nameof(LogViewerViewModel.Title));
         Shell.SetNavBarIsVisible(this, false);
 
-        var scaffold = new GlassScaffold("Application Logs", "Tail or full diagnostics", back: true);
+        var scaffold = new GlassScaffold("Application Logs", "Redacted diagnostics (URLs & credentials stripped)", back: true);
 
-        scaffold.Actions.Add(GlassTheme.IconButton("\u21BB", AppFontSizes.ButtonLarge)
+        scaffold.Actions.Add(GlassTheme.IconButton("\u21BB", AppFontSizes.ButtonLarge, 34)
             .Bind(Button.CommandProperty, nameof(LogViewerViewModel.RefreshCommand))
             .Invoke(b => b.AutomationId = "RefreshLogsButton")
             .Invoke(b => SemanticProperties.SetDescription(b, "Refresh logs")));
 
-        scaffold.Actions.Add(GlassTheme.IconButton("\uD83D\uDCC2", AppFontSizes.SmallText)
+        scaffold.Actions.Add(GlassTheme.IconButton("\uD83D\uDCC2", AppFontSizes.SmallText, 34)
             .Bind(Button.CommandProperty, nameof(LogViewerViewModel.OpenFileCommand))
             .Invoke(b => b.AutomationId = "OpenLogFileButton")
             .Invoke(b => SemanticProperties.SetDescription(b, "Open log file")));
 
-        scaffold.Actions.Add(GlassTheme.IconButton("\uD83D\uDCCB", AppFontSizes.SmallText)
+        scaffold.Actions.Add(GlassTheme.IconButton("\uD83D\uDCCB", AppFontSizes.SmallText, 34)
             .Bind(Button.CommandProperty, nameof(LogViewerViewModel.CopyCommand))
             .Invoke(b => b.AutomationId = "CopyLogsButton")
             .Invoke(b => SemanticProperties.SetDescription(b, "Copy logs")));
 
-        var busy = new ActivityIndicator { HeightRequest = 22, WidthRequest = 22, VerticalOptions = LayoutOptions.Center }
+        var busy = new ActivityIndicator { HeightRequest = 20, WidthRequest = 20, VerticalOptions = LayoutOptions.Center }
             .AppThemeBinding(ActivityIndicator.ColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
             .Bind(ActivityIndicator.IsRunningProperty, nameof(LogViewerViewModel.IsBusy))
             .Bind(VisualElement.IsVisibleProperty, nameof(LogViewerViewModel.IsBusy));
 
-        var modeToggle = GlassTheme.PillButton(string.Empty, AppFontSizes.SmallText, height: 34)
-            .Bind(Button.TextProperty, nameof(LogViewerViewModel.ModeLabel))
-            .Bind(Button.CommandProperty, nameof(LogViewerViewModel.ToggleModeCommand))
-            .Invoke(b => b.HorizontalOptions = LayoutOptions.Start);
+        _modeSegment = new GlassSegmentedControl(
+            28,
+            ("Tail", "Tail", () => { if (!_viewModel.ShowTailOnly) _viewModel.ToggleModeCommand.Execute(null); }),
+            ("Full", "Full File", () => { if (_viewModel.ShowTailOnly) _viewModel.ToggleModeCommand.Execute(null); }));
 
-        var levelPicker = new Picker
-        {
-            ItemsSource = LogViewerViewModel.LevelOptions,
-            HeightRequest = 34,
-            WidthRequest = 100
-        }
-        .Bind(Picker.SelectedItemProperty, nameof(LogViewerViewModel.SelectedLevel), BindingMode.TwoWay)
-        .AppThemeBinding(Picker.TextColorProperty, AppColors.TextFormInputLight, AppColors.TextFormInputDark)
-        .AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.GlassFillSoftLight, AppColors.GlassFillSoftDark)
-        .Invoke(p => SemanticProperties.SetDescription(p, "Filter log level"));
+        var levelOptions = LogViewerViewModel.LevelOptions
+            .Select(lv => (lv, lv, (Action)(() => _viewModel.SelectedLevel = lv)))
+            .ToArray();
+        _levelSegment = new GlassSegmentedControl(28, levelOptions);
 
-        var jumpBottom = GlassTheme.PillButton("Bottom", AppFontSizes.Caption, height: 34)
-            .Invoke(b => SemanticProperties.SetDescription(b, "Scroll to latest log line"));
+        var jumpBottom = GlassTheme.PillButton("\u2193 Bottom", AppFontSizes.Caption, height: 32)
+            .Invoke(b =>
+            {
+                b.Padding = new Thickness(12, 0);
+                SemanticProperties.SetDescription(b, "Scroll to latest log line");
+            });
 
         var searchBar = new SearchBar
         {
-            Placeholder = "Filter logs...",
-            BackgroundColor = Colors.Transparent
+            Placeholder = "Filter log lines\u2026",
+            BackgroundColor = Colors.Transparent,
+            HeightRequest = 38
         }
         .Bind(SearchBar.TextProperty, nameof(LogViewerViewModel.SearchText), BindingMode.TwoWay)
         .AppThemeBinding(SearchBar.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark)
@@ -78,7 +81,7 @@ public class LogViewerPage : ContentPage
             StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassPillRadius },
             Padding = new Thickness(4, 0),
             Content = searchBar
-        }.Glass();
+        }.GlassRecessed();
 
         _logList = new CollectionView
         {
@@ -113,44 +116,73 @@ public class LogViewerPage : ContentPage
             StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassCardRadius },
             Padding = new Thickness(14),
             HorizontalOptions = LayoutOptions.Fill,
-            MaximumWidthRequest = AppBreakpoints.ReaderMaxWidth,
             Content = _logList
         }.GlassDeep();
 
         var controls = new FlexLayout
         {
-            Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap,
-            Direction = Microsoft.Maui.Layouts.FlexDirection.Row,
-            AlignItems = Microsoft.Maui.Layouts.FlexAlignItems.Center,
+            Wrap = FlexWrap.Wrap,
+            Direction = FlexDirection.Row,
+            AlignItems = FlexAlignItems.Center,
             Children =
             {
-                modeToggle.Invoke(v => v.Margin = new Thickness(0, 0, 8, 4)),
-                levelPicker.Invoke(v => v.Margin = new Thickness(0, 0, 8, 4)),
-                jumpBottom.Invoke(v => v.Margin = new Thickness(0, 0, 8, 4)),
-                busy
+                _modeSegment.Margin(new Thickness(0, 0, 8, 6)),
+                _levelSegment.Margin(new Thickness(0, 0, 8, 6)),
+                jumpBottom.Margin(new Thickness(0, 0, 8, 6)),
+                busy.Margin(new Thickness(0, 0, 0, 6))
             }
         };
 
+        var toolbarCard = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassCardRadius },
+            Padding = new Thickness(12, 10),
+            Content = new VerticalStackLayout
+            {
+                Spacing = 8,
+                Children = { controls, searchPill }
+            }
+        }.Glass();
+
         var body = new Grid
         {
-            RowDefinitions = Rows.Define(Auto, Auto, Star),
-            Padding = new Thickness(16, 0, 16, 16),
+            RowDefinitions = Rows.Define(Auto, Star),
+            Padding = new Thickness(16, 4, 16, 16),
+            MaximumWidthRequest = 920,
+            HorizontalOptions = LayoutOptions.Fill,
             RowSpacing = AppLayout.SpacingLarge,
             Children =
             {
-                controls.Row(0),
-                searchPill.Row(1),
-                logPanel.Row(2)
+                toolbarCard.Row(0),
+                logPanel.Row(1)
             }
         };
 
         scaffold.SetBody(body);
         Content = scaffold;
+
+        SyncSegments();
+    }
+
+    private void SyncSegments()
+    {
+        _modeSegment.SetActive(_viewModel.ShowTailOnly ? "Tail" : "Full");
+        _levelSegment.SetActive(_viewModel.SelectedLevel);
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(LogViewerViewModel.ShowTailOnly) or nameof(LogViewerViewModel.SelectedLevel))
+            MainThread.BeginInvokeOnMainThread(SyncSegments);
     }
 
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        SyncSegments();
+
         try
         {
             await _viewModel.LoadTailAsync();
@@ -159,5 +191,11 @@ public class LogViewerPage : ContentPage
         {
             _logger.LogWarning(ex, "LogViewerPage OnAppearing error");
         }
+    }
+
+    protected override void OnDisappearing()
+    {
+        _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        base.OnDisappearing();
     }
 }

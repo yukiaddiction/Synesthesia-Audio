@@ -13,6 +13,8 @@ public partial class LogViewerViewModel : BaseViewModel
     private bool _showingAll;
     private List<string> _allLines = new();
 
+    public bool ShowTailOnly => !_showingAll;
+
     public ObservableCollection<string> LogLines { get; } = new();
 
     [ObservableProperty]
@@ -87,6 +89,7 @@ public partial class LogViewerViewModel : BaseViewModel
         {
             var content = await _logService.ReadTailAsync(500);
             _showingAll = false;
+            OnPropertyChanged(nameof(ShowTailOnly));
             ModeLabel = "Last 500 lines (tap for all)";
             SetLogContent(content);
         }
@@ -107,6 +110,7 @@ public partial class LogViewerViewModel : BaseViewModel
             {
                 var content = await _logService.ReadTailAsync(500);
                 _showingAll = false;
+                OnPropertyChanged(nameof(ShowTailOnly));
                 ModeLabel = "Last 500 lines (tap for all)";
                 SetLogContent(content);
             }
@@ -114,6 +118,7 @@ public partial class LogViewerViewModel : BaseViewModel
             {
                 var content = await _logService.ReadAllLogsAsync();
                 _showingAll = true;
+                OnPropertyChanged(nameof(ShowTailOnly));
                 ModeLabel = "Showing all logs (tap for recent)";
                 SetLogContent(content);
             }

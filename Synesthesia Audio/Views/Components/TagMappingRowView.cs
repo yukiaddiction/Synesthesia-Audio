@@ -70,7 +70,7 @@ public class TagMappingRowView : Border
             if (!string.IsNullOrEmpty(newEng)) OnSave?.Invoke(JpKey, newEng);
         };
 
-        var delBtn = GlassTheme.IconButton("\u2715", AppFontSizes.ButtonMedium, AppLayout.ButtonHeightSmall);
+        var delBtn = GlassTheme.DangerIconButton("\u2715", AppFontSizes.ButtonMedium, AppLayout.ButtonHeightSmall);
         delBtn.Clicked += async (_, _) =>
         {
             // Capture the key before awaiting the alert so row recycling cannot delete a different mapping.

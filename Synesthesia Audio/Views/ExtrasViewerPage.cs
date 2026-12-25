@@ -58,12 +58,18 @@ public sealed class ExtrasViewerPage : ContentPage
         _textsTabBtn = BuildTabButton(nameof(ExtrasViewerViewModel.TextsTabText), 1);
         _pdfsTabBtn = BuildTabButton(nameof(ExtrasViewerViewModel.PdfsTabText), 2);
 
-        var tabBar = new HorizontalStackLayout
+        var tabBar = new Border
         {
-            Spacing = AppLayout.SpacingSmall,
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassPillRadius },
+            Padding = new Thickness(3),
             Margin = new Thickness(12, 2, 12, 6),
-            Children = { _imagesTabBtn, _textsTabBtn, _pdfsTabBtn }
-        };
+            HorizontalOptions = LayoutOptions.Start,
+            Content = new HorizontalStackLayout
+            {
+                Spacing = 2,
+                Children = { _imagesTabBtn, _textsTabBtn, _pdfsTabBtn }
+            }
+        }.GlassRecessed();
 
         _imagesFooter = new BoxView { HeightRequest = 16, Color = Colors.Transparent };
         var imagesTab = BuildImagesTab(viewModel, _imagesFooter);
@@ -105,8 +111,8 @@ public sealed class ExtrasViewerPage : ContentPage
         scaffold.SetBody(body);
         scaffold.AddOverlay(compactPlayerHost);
         scaffold.AddOverlay(dockHost);
-        scaffold.AddOverlay(lightbox);
-        scaffold.AddOverlay(pdfFullscreen);
+        scaffold.AddTopOverlay(lightbox);
+        scaffold.AddTopOverlay(pdfFullscreen);
         Content = scaffold;
 
         UpdateTabButtonStyles();
@@ -435,6 +441,18 @@ public sealed class ExtrasViewerPage : ContentPage
                 SemanticProperties.SetDescription(b, "Open PDF in external app");
             });
 
+        var zoomCapsule = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassPillRadius },
+            Padding = new Thickness(3),
+            Content = new HorizontalStackLayout
+            {
+                Spacing = 2,
+                VerticalOptions = LayoutOptions.Center,
+                Children = { zoomOutBtn, zoomLabelBtn, zoomInBtn }
+            }
+        }.GlassRecessed();
+
         var actionBar = new Grid
         {
             ColumnDefinitions = Columns.Define(Star, Auto),
@@ -443,9 +461,9 @@ public sealed class ExtrasViewerPage : ContentPage
             {
                 new HorizontalStackLayout
                 {
-                    Spacing = 6,
+                    Spacing = 8,
                     VerticalOptions = LayoutOptions.Center,
-                    Children = { zoomOutBtn, zoomLabelBtn, zoomInBtn, directionBtn }
+                    Children = { zoomCapsule, directionBtn }
                 }.Column(0),
                 new HorizontalStackLayout
                 {
@@ -601,9 +619,29 @@ public sealed class ExtrasViewerPage : ContentPage
         .Bind(ActivityIndicator.IsRunningProperty, nameof(ExtrasViewerViewModel.IsRenderingPdf))
         .Bind(VisualElement.IsVisibleProperty, nameof(ExtrasViewerViewModel.IsRenderingPdf));
 
+        var panModeBanner = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassPillRadius },
+            Padding = new Thickness(12, 5),
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Start,
+            Margin = new Thickness(12, 10, 12, 0),
+            InputTransparent = true,
+            IsVisible = false,
+            Content = new Label
+            {
+                FontSize = AppFontSizes.Overline,
+                FontAttributes = AppFonts.Bold,
+                TextColor = AppColors.TextPrimaryDark
+            }
+            .Bind(Label.TextProperty, nameof(ExtrasViewerViewModel.PdfPanModeHint))
+        }
+        .GlassDeep()
+        .Bind(VisualElement.IsVisibleProperty, nameof(ExtrasViewerViewModel.IsPdfZoomed));
+
         handle.Root = new Grid
         {
-            Children = { scrollView, shield, spinner }
+            Children = { scrollView, panModeBanner, shield, spinner }
         };
 
         return handle;

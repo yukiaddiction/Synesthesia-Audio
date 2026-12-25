@@ -121,25 +121,32 @@ public class EditWorkPage : ContentPage
                           !string.IsNullOrEmpty(work.FolderPath) &&
                           Directory.Exists(work.FolderPath);
 
-        var exportSidecarButton = GlassTheme.PillButton("Export synesthesia.json to folder", AppFontSizes.Caption, height: 34)
+        var exportSidecarButton = GlassTheme.PillButton("Export synesthesia.json", AppFontSizes.Caption, height: 34)
             .Invoke(btn =>
             {
-                btn.IsVisible = isLocalWork;
+                btn.IsEnabled = isLocalWork;
                 btn.HorizontalOptions = LayoutOptions.Start;
                 btn.Clicked += OnExportSidecarClicked;
             });
 
+        var sidecarHint = new Label
+        {
+            Text = isLocalWork
+                ? "Writes portable metadata beside your local work files. Audio files are never renamed."
+                : "Unavailable on WebDAV \u2014 cloud libraries are read-only.",
+            FontSize = AppFontSizes.Caption,
+            LineBreakMode = LineBreakMode.WordWrap
+        }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
+
+        // Cancel is neutral glass (never danger crimson); Save is the single primary accent button.
         var actions = new Grid
         {
             ColumnDefinitions = Columns.Define(Star, Star),
-            ColumnSpacing = 20,
+            ColumnSpacing = 14,
             Children =
             {
-                new Button { Text = "Cancel", HeightRequest = AppLayout.ButtonHeightDefault, CornerRadius = 22, BorderWidth = 1 }
+                GlassTheme.PillButton("Cancel", AppFontSizes.BodyBold, accent: false, height: AppLayout.ButtonHeightDefault)
                     .Column(0)
-                    .AppThemeBinding(Button.TextColorProperty, AppColors.DangerTextLight, AppColors.DangerTextDark)
-                    .AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.DangerBgLight, AppColors.DangerBgDark)
-                    .AppThemeBinding(Button.BorderColorProperty, Colors.Transparent, Colors.Transparent)
                     .Invoke(btn => btn.Clicked += OnCancelClicked),
 
                 GlassTheme.PillButton("Save Changes", AppFontSizes.BodyBold, accent: true, height: AppLayout.ButtonHeightDefault)
@@ -148,90 +155,110 @@ public class EditWorkPage : ContentPage
             }
         };
 
+        Border BuildSection(string heading, params View[] children)
+        {
+            var stack = new VerticalStackLayout { Spacing = 10 };
+            stack.Children.Add(GlassTheme.SectionLabel(heading).Invoke(l => l.Margin = new Thickness(0, 0, 0, 2)));
+            foreach (var child in children) stack.Children.Add(child);
+            return new Border
+            {
+                StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassFooterRadius },
+                Padding = new Thickness(14),
+                Content = stack
+            }.GlassRecessed();
+        }
+
+        var sourceSection = BuildSection(
+            "1 \u00B7 SOURCE & QUICK LOOKUP",
+            CreateFormLabel("Source / Metadata Preset"),
+            _sourcePicker,
+            CreateFormLabel("Quick Lookup (DLsite RJ Code or Booth URL / ID)"),
+            new Grid
+            {
+                ColumnDefinitions = Columns.Define(Star, Auto),
+                ColumnSpacing = AppLayout.SpacingLarge,
+                Children = { _lookupEntry.Column(0), _fetchButton.Column(1) }
+            },
+            new Label
+            {
+                Text = "Quick fetch supports DLsite RJ codes and Booth item URLs/IDs only.",
+                FontSize = AppFontSizes.Caption
+            }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark));
+
+        var creditsSection = BuildSection(
+            "2 \u00B7 IDENTITY & CREDITS",
+            CreateFormLabel("Title"),
+            _titleEntry,
+            CreateFormLabel("Translated Title"),
+            _translatedTitleEntry,
+            _circleLabel,
+            _circleEntry,
+            _vaLabel,
+            _vaEntry,
+            _seriesLabel,
+            _seriesEntry,
+            CreateFormLabel("Release Date"),
+            _releaseDateEntry,
+            CreateFormLabel("Genres / Tags (comma separated)"),
+            _genreEntry);
+
+        var artworkSection = BuildSection(
+            "3 \u00B7 ARTWORK & AGE RATING",
+            CreateFormLabel("Cover Image"),
+            coverPreviewBox,
+            new Grid
+            {
+                ColumnDefinitions = Columns.Define(Star, Auto, Auto),
+                ColumnSpacing = AppLayout.SpacingLarge,
+                Children =
+                {
+                    _coverPathEntry.Column(0),
+                    GlassTheme.PillButton("Browse", AppFontSizes.Body)
+                        .Column(1)
+                        .Invoke(btn => btn.Clicked += OnBrowseCoverClicked),
+                    GlassTheme.PillButton("Clear", AppFontSizes.Body)
+                        .Column(2)
+                        .Invoke(btn => btn.Clicked += (_, _) =>
+                        {
+                            _coverPathEntry.Text = string.Empty;
+                            _coverPreview.Source = null;
+                        })
+                }
+            },
+            GlassTheme.HairlineHorizontal(new Thickness(0, 2)),
+            new Grid
+            {
+                ColumnDefinitions = Columns.Define(Star, Auto),
+                Children =
+                {
+                    CreateFormLabel("Age Restriction (R-18 / NSFW)")
+                        .Column(0)
+                        .Invoke(l => l.VerticalOptions = LayoutOptions.Center),
+                    _nsfwSwitch.Column(1)
+                }
+            });
+
+        var sidecarSection = BuildSection(
+            "4 \u00B7 PORTABLE SIDECAR",
+            sidecarHint,
+            exportSidecarButton);
+
         var sheet = new Border
         {
             StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassSheetRadius },
-            Padding = new Thickness(20),
+            MaximumWidthRequest = 680,
+            HorizontalOptions = LayoutOptions.Fill,
+            Padding = new Thickness(18),
             Content = new VerticalStackLayout
             {
-                Spacing = AppLayout.SpacingSection,
+                Spacing = 14,
                 Children =
                 {
-                    CreateFormLabel("Source / Metadata Preset"),
-                    _sourcePicker,
-
-                    CreateFormLabel("Quick Lookup (DLsite RJ Code or Booth URL / ID)"),
-                    new Grid
-                    {
-                        ColumnDefinitions = Columns.Define(Star, Auto),
-                        ColumnSpacing = AppLayout.SpacingLarge,
-                        Children =
-                        {
-                            _lookupEntry.Column(0),
-                            _fetchButton.Column(1)
-                        }
-                    },
-
-                    CreateFormLabel("Title"),
-                    _titleEntry,
-
-                    CreateFormLabel("Translated Title"),
-                    _translatedTitleEntry,
-
-                    _circleLabel,
-                    _circleEntry,
-
-                    _vaLabel,
-                    _vaEntry,
-
-                    _seriesLabel,
-                    _seriesEntry,
-
-                    CreateFormLabel("Release Date"),
-                    _releaseDateEntry,
-
-                    CreateFormLabel("Genres / Tags"),
-                    _genreEntry,
-
-                    CreateFormLabel("Cover Image"),
-                    coverPreviewBox,
-                    new Grid
-                    {
-                        ColumnDefinitions = Columns.Define(Star, Auto, Auto),
-                        ColumnSpacing = AppLayout.SpacingLarge,
-                        Children =
-                        {
-                            _coverPathEntry.Column(0),
-                            GlassTheme.PillButton("Browse", AppFontSizes.Body)
-                                .Column(1)
-                                .Invoke(btn => btn.Clicked += OnBrowseCoverClicked),
-                            GlassTheme.PillButton("Clear", AppFontSizes.Body)
-                                .Column(2)
-                                .Invoke(btn => btn.Clicked += (_, _) =>
-                                {
-                                    _coverPathEntry.Text = string.Empty;
-                                    _coverPreview.Source = null;
-                                })
-                        }
-                    },
-
-                    new Grid
-                    {
-                        ColumnDefinitions = Columns.Define(Star, Auto),
-                        Children =
-                        {
-                            CreateFormLabel("Age Restriction (NSFW)")
-                                .Column(0)
-                                .Invoke(l => l.VerticalOptions = LayoutOptions.Center),
-                            _nsfwSwitch.Column(1)
-                        }
-                    },
-
-                    exportSidecarButton,
-
-                    new BoxView { HeightRequest = 1 }
-                        .AppThemeBinding(BoxView.ColorProperty, AppColors.GlassStrokeEdgeLight, AppColors.GlassStrokeEdgeDark),
-
+                    sourceSection,
+                    creditsSection,
+                    artworkSection,
+                    sidecarSection,
+                    GlassTheme.HairlineHorizontal(new Thickness(0, 2)),
                     actions
                 }
             }
@@ -246,7 +273,7 @@ public class EditWorkPage : ContentPage
             }
         };
 
-        var scaffold = new GlassScaffold("Edit Work Info", back: true, menu: false, showSidebar: false);
+        var scaffold = new GlassScaffold("Edit Work Info", "Updates library cache only \u00B7 Files on disk are untouched", back: true, menu: false, showSidebar: false);
         scaffold.SetBody(scroll);
         Content = scaffold;
     }

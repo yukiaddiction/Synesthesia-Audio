@@ -9,6 +9,9 @@ public sealed class UserPlaylist
     public List<PlaylistTrackItem> Items { get; set; } = new();
 
     public string SummaryText => Items.Count == 1 ? "1 scene" : $"{Items.Count} scenes";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ContainsNsfw => Items.Any(i => i.IsNsfw);
 }
 
 public sealed class PlaylistTrackItem

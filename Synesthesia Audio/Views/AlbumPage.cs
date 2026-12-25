@@ -1,28 +1,38 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Maui.Markup;
-using Synesthesia_Audio.ViewModels;
-using Synesthesia_Audio.Models;
-using Synesthesia_Audio.Services;
-using CommunityToolkit.Maui.Views;
-using CommunityToolkit.Maui.Core.Primitives;
 using Microsoft.Maui.Controls.Shapes;
 using Microsoft.Maui.Layouts;
-using static CommunityToolkit.Maui.Markup.GridRowsColumns;
-using Synesthesia_Audio.Styles;
 using Synesthesia_Audio.Converters;
+using Synesthesia_Audio.Models;
+using Synesthesia_Audio.Services;
+using Synesthesia_Audio.Styles;
+using Synesthesia_Audio.ViewModels;
 using Synesthesia_Audio.Views.Components;
+using static CommunityToolkit.Maui.Markup.GridRowsColumns;
 
 namespace Synesthesia_Audio.Views;
 
+/// <summary>
+/// Responsive Work Detail screen:
+/// - Desktop (>=1000px): Pinned left Jacket & Controls column (AlbumMetaWidth) + independent virtualized Scenes column.
+/// - Phone (<1000px): Single virtualized scroll keeping Jacket in CollectionView.Header (avoids Android nested scroll bugs).
+/// Clearly separates flat read-only credits from interactive controls (Listening Status, Playback, Work Tools, Variants).
+/// </summary>
 public class AlbumPage : ContentPage
 {
-    private readonly LibraryCacheService _cacheService;
+    private readonly AudioService _audioService;
     private readonly ObservableCollection<AlbumRow> _rows = new();
     private readonly VerticalStackLayout _variantHost;
+    private readonly VerticalStackLayout _metaColumnContent;
+    private readonly VerticalStackLayout _compactHeaderHost;
+    private readonly ScrollView _leftMetaScroll;
+    private readonly Grid _splitGrid;
+    private readonly BoxView _listFooter;
+    private readonly GlassScaffold _scaffold;
 
     public AlbumPage(AlbumViewModel viewModel, AudioService audioService, LibraryCacheService cacheService)
     {
-        _cacheService = cacheService;
+        _audioService = audioService;
         BindingContext = viewModel;
         Shell.SetNavBarIsVisible(this, false);
 
@@ -33,65 +43,107 @@ public class AlbumPage : ContentPage
             HeightRequest = 40,
             WidthRequest = 40
         }
-        // Primary, not SuccessLight: that was 2.8:1 on white, under the 3:1 contrast floor for UI components.
         .AppThemeBinding(ActivityIndicator.ColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
-        .Bind(ActivityIndicator.IsRunningProperty, nameof(AlbumViewModel.Album), converter: new NotNullToFalseConverter())
-        .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.Album), converter: new NotNullToFalseConverter());
+        .Bind(ActivityIndicator.IsRunningProperty, nameof(AlbumViewModel.Album), converter: NotNullToFalseConverter.Instance)
+        .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.Album), converter: NotNullToFalseConverter.Instance);
 
         var hero = new Border
         {
             StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassCardRadius },
             StrokeThickness = 0,
-            HeightRequest = AppLayout.GlassHeroHeight,
+            HeightRequest = 240,
             Padding = 0,
             Content = BuildHeroCover()
         };
 
-        var chips = new FlexLayout
+        // Flat read-only badges for product ID and release date (distinct from interactive pills).
+        var idRow = new FlexLayout
         {
             Wrap = FlexWrap.Wrap,
             Direction = FlexDirection.Row,
-            JustifyContent = FlexJustify.Center,
             AlignItems = FlexAlignItems.Center,
             Children =
             {
-                GlassTheme.Chip(new Label { FontSize = AppFontSizes.Caption }
-                    .Bind(Label.TextProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.Circle)}", stringFormat: "Circle \u00B7 {0}")
-                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextFormLabelLight, AppColors.TextFormLabelDark))
-                    .Bind(VisualElement.IsVisibleProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.Circle)}", converter: new EmptyStringToFalseConverter())
-                    .Margin(new Thickness(3)),
+                GlassTheme.MetaTag(new Label { FontSize = AppFontSizes.Overline, FontAttributes = AppFonts.Bold }
+                    .Bind(Label.TextProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.ProductBadgeText)}")
+                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark))
+                    .Bind(VisualElement.IsVisibleProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.HasProductBadge)}")
+                    .Margin(new Thickness(0, 0, 6, 4)),
 
-                GlassTheme.Chip(new Label { FontSize = AppFontSizes.Caption }
-                    .Bind(Label.TextProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.VA)}", stringFormat: "CV \u00B7 {0}")
-                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextFormLabelLight, AppColors.TextFormLabelDark))
-                    .Bind(VisualElement.IsVisibleProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.VA)}", converter: new EmptyStringToFalseConverter())
-                    .Margin(new Thickness(3)),
+                GlassTheme.MetaTag(new Label { FontSize = AppFontSizes.Overline }
+                    .Bind(Label.TextProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.ReleaseDate)}")
+                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark))
+                    .Bind(VisualElement.IsVisibleProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.ReleaseDate)}", converter: EmptyStringToFalseConverter.Instance)
+                    .Margin(new Thickness(0, 0, 6, 4)),
 
-                GlassTheme.Chip(new Label { FontSize = AppFontSizes.Caption }
-                    .Bind(Label.TextProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.AgeRating)}", converter: new AgeRatingLabelConverter())
-                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextFormLabelLight, AppColors.TextFormLabelDark))
-                    .Margin(new Thickness(3)),
-
-                GlassTheme.Chip(new Label { FontSize = AppFontSizes.Caption }
-                    .Bind(Label.TextProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.Series)}", stringFormat: "Series \u00B7 {0}")
-                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextFormLabelLight, AppColors.TextFormLabelDark))
-                    .Bind(VisualElement.IsVisibleProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.Series)}", converter: new EmptyStringToFalseConverter())
-                    .Margin(new Thickness(3)),
-
-                GlassTheme.Chip(new Label { FontSize = AppFontSizes.Caption, FontAttributes = AppFonts.Bold }
-                    .Bind(Label.TextProperty, nameof(AlbumViewModel.PlayStatusText))
-                    .AppThemeBinding(Label.TextColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark))
-                    .Invoke(b =>
-                    {
-                        b.Margin = new Thickness(3);
-                        var tap = new TapGestureRecognizer();
-                        tap.SetBinding(TapGestureRecognizer.CommandProperty, new Binding(nameof(AlbumViewModel.CyclePlayStatusCommand)));
-                        b.GestureRecognizers.Add(tap);
-                        ToolTipProperties.SetText(b, "Tap to cycle Unplayed / In Progress / Completed");
-                    })
+                GlassTheme.MetaTag(new Label { FontSize = AppFontSizes.Overline }
+                    .Bind(Label.TextProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.AgeRating)}", converter: AgeRatingLabelConverter.Instance)
+                    .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark))
+                    .Margin(new Thickness(0, 0, 0, 4))
             }
         };
 
+        // Passive read-only credits grouped inside one recessed well.
+        var genreFlow = new FlexLayout
+        {
+            Wrap = FlexWrap.Wrap,
+            Direction = FlexDirection.Row,
+            AlignItems = FlexAlignItems.Center,
+            Margin = new Thickness(0, 6, 0, 0)
+        }
+        .Bind(BindableLayout.ItemsSourceProperty, nameof(AlbumViewModel.GenreTags))
+        .ItemTemplate(new DataTemplate(() =>
+            GlassTheme.MetaTag(new Label { FontSize = AppFontSizes.Overline }
+                .Bind(Label.TextProperty, ".")
+                .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark))
+            .Margin(new Thickness(0, 0, 5, 5))));
+
+        var creditsWell = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+            Padding = new Thickness(12, 10),
+            Content = new VerticalStackLayout
+            {
+                Spacing = 5,
+                Children =
+                {
+                    StaticCreditRow("CAST", $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.VA)}"),
+                    StaticCreditRow("CIRCLE", $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.Circle)}"),
+                    StaticCreditRow("SERIES", $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.Series)}"),
+                    genreFlow
+                }
+            }
+        }.GlassRecessed();
+
+        // Interactive Listening Status control — clearly separated from static credits with a pill button + cycle glyph.
+        var statusRow = new Grid
+        {
+            ColumnDefinitions = Columns.Define(Star, Auto),
+            ColumnSpacing = 8,
+            Children =
+            {
+                new Label
+                {
+                    Text = "Listening status",
+                    FontSize = AppFontSizes.Caption,
+                    FontAttributes = AppFonts.Bold,
+                    VerticalOptions = LayoutOptions.Center
+                }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark).Column(0),
+
+                GlassTheme.PillButton("Unplayed", AppFontSizes.Caption, height: 30)
+                    .Bind(Button.TextProperty, nameof(AlbumViewModel.PlayStatusText), stringFormat: "\u25CF  {0}  \u21BB")
+                    .Bind(Button.CommandProperty, nameof(AlbumViewModel.CyclePlayStatusCommand))
+                    .Invoke(b =>
+                    {
+                        b.Padding = new Thickness(12, 0);
+                        ToolTipProperties.SetText(b, "Tap to cycle Unplayed / In progress / Completed");
+                        SemanticProperties.SetDescription(b, "Cycle listening status");
+                    })
+                    .Column(1)
+            }
+        };
+
+        // Group A: Primary Playback Actions
         var playPrimaryButton = GlassTheme.PillButton("\u25B7  Play all scenes", AppFontSizes.BodyBold, accent: true, height: 42)
             .Bind(Button.TextProperty, nameof(AlbumViewModel.PrimaryPlayButtonText))
             .Bind(Button.CommandProperty, nameof(AlbumViewModel.PlayPrimaryCommand))
@@ -99,160 +151,166 @@ public class AlbumPage : ContentPage
         ToolTipProperties.SetText(playPrimaryButton, "Resume or start this work");
         SemanticProperties.SetDescription(playPrimaryButton, "Play or resume work");
 
-        var fromStartButton = GlassTheme.PillButton("From start", AppFontSizes.Caption, height: 32)
+        var fromStartButton = GlassTheme.PillButton("\u21BA  Start from Scene 01", AppFontSizes.Caption, height: 32)
             .Bind(Button.CommandProperty, nameof(AlbumViewModel.PlayAllCommand))
             .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.HasResumePoint))
-            .Invoke(b => SemanticProperties.SetDescription(b, "Play work from the first scene"));
-        ToolTipProperties.SetText(fromStartButton, "Start from the first scene");
+            .Invoke(b =>
+            {
+                b.HorizontalOptions = LayoutOptions.Fill;
+                SemanticProperties.SetDescription(b, "Play work from the first scene");
+            });
 
-        var editButton = GlassTheme.PillButton("Edit info", AppFontSizes.Caption, height: 32)
+        // Group B: Work Tools (separated from Playback; honest cooldown & local-romanization scope note)
+        var editButton = GlassTheme.PillButton("\u270E Edit info", AppFontSizes.Caption, height: 34)
             .Bind(Button.CommandProperty, nameof(AlbumViewModel.OpenEditDialogCommand))
             .Bind(VisualElement.IsEnabledProperty, nameof(AlbumViewModel.IsBusy), converter: InvertedBoolConverter.Instance)
-            .Invoke(b => SemanticProperties.SetDescription(b, "Edit album metadata"));
-        ToolTipProperties.SetText(editButton, "Edit this work's metadata");
+            .Invoke(b =>
+            {
+                b.HorizontalOptions = LayoutOptions.Fill;
+                ToolTipProperties.SetText(b, "Edit this work's cached metadata");
+                SemanticProperties.SetDescription(b, "Edit album metadata");
+            });
 
-        var translateButton = GlassTheme.PillButton("Translate", AppFontSizes.Caption, height: 32)
+        var translateButton = GlassTheme.PillButton("Translate", AppFontSizes.Caption, height: 34)
+            .Bind(Button.TextProperty, nameof(AlbumViewModel.TranslateButtonText))
             .Bind(Button.CommandProperty, nameof(AlbumViewModel.TranslateCommand))
-            .Bind(VisualElement.IsEnabledProperty, nameof(AlbumViewModel.IsBusy), converter: InvertedBoolConverter.Instance)
-            .Invoke(b => SemanticProperties.SetDescription(b, "Translate album metadata to English"));
-        ToolTipProperties.SetText(translateButton, "Translate metadata to English");
+            .Bind(VisualElement.IsEnabledProperty, nameof(AlbumViewModel.CanTranslate))
+            .Invoke(b =>
+            {
+                b.HorizontalOptions = LayoutOptions.Fill;
+                ToolTipProperties.SetText(b, "Translate titles and scenes to English (VA & circle names stay local)");
+                SemanticProperties.SetDescription(b, "Translate album metadata to English");
+            });
 
-        var cancelTranslateButton = GlassTheme.PillButton("Cancel", AppFontSizes.Caption, height: 32)
+        var cancelTranslateButton = GlassTheme.PillButton("Cancel translation", AppFontSizes.Caption, height: 32)
             .Bind(Button.CommandProperty, nameof(AlbumViewModel.CancelTranslateCommand))
             .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.IsBusy))
-            .Invoke(b => SemanticProperties.SetDescription(b, "Cancel translation"));
+            .Invoke(b => b.HorizontalOptions = LayoutOptions.Fill);
 
-        var revealCoverButton = GlassTheme.PillButton("Reveal cover", AppFontSizes.Caption, height: 32)
-            .Bind(Button.TextProperty, nameof(AlbumViewModel.RevealCoverButtonText))
-            .Bind(Button.CommandProperty, nameof(AlbumViewModel.ToggleRevealCoverCommand))
-            .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.IsCoverMaskedByPolicy))
-            .Invoke(b => SemanticProperties.SetDescription(b, "Temporarily reveal or hide cover artwork"));
-
-        var extrasButton = GlassTheme.PillButton("Extras", AppFontSizes.Caption, height: 32)
+        var extrasButton = GlassTheme.PillButton("Extras", AppFontSizes.Caption, height: 34)
             .Bind(Button.TextProperty, nameof(AlbumViewModel.ExtrasButtonText))
             .Bind(Button.CommandProperty, nameof(AlbumViewModel.OpenExtrasCommand))
             .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.HasExtras))
-            .Invoke(b => SemanticProperties.SetDescription(b, "Open bundled images, scripts and PDF booklets"));
-        ToolTipProperties.SetText(extrasButton, "View bundled artwork, scripts and PDF booklets");
+            .Invoke(b => b.HorizontalOptions = LayoutOptions.Fill);
 
-        var actions = new VerticalStackLayout
+        var toolsRow = new Grid
         {
-            Spacing = AppLayout.SpacingExtraLarge,
-            Children =
-            {
-                playPrimaryButton,
-                new FlexLayout
-                {
-                    Wrap = FlexWrap.Wrap,
-                    JustifyContent = FlexJustify.Center,
-                    AlignItems = FlexAlignItems.Center,
-                    Children =
-                    {
-                        new ActivityIndicator { HeightRequest = 20, WidthRequest = 20, IsVisible = false, Margin = new Thickness(4) }
-                            .AppThemeBinding(ActivityIndicator.ColorProperty, AppColors.PrimaryLight, AppColors.PrimaryDark)
-                            .Bind(ActivityIndicator.IsRunningProperty, nameof(AlbumViewModel.IsBusy))
-                            .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.IsBusy)),
-                        fromStartButton.Margin(new Thickness(4)),
-                        extrasButton.Margin(new Thickness(4)),
-                        editButton.Margin(new Thickness(4)),
-                        translateButton.Margin(new Thickness(4)),
-                        revealCoverButton.Margin(new Thickness(4)),
-                        cancelTranslateButton.Margin(new Thickness(4))
-                    }
-                }
-            }
+            ColumnDefinitions = Columns.Define(Star, Star),
+            ColumnSpacing = AppLayout.SpacingLarge,
+            Children = { editButton.Column(0), translateButton.Column(1) }
         };
+
+        var translationNote = new Label
+        {
+            FontSize = AppFontSizes.Overline,
+            LineBreakMode = LineBreakMode.WordWrap
+        }
+        .Bind(Label.TextProperty, nameof(AlbumViewModel.TranslationScopeNote))
+        .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
 
         var metaSheet = new Border
         {
-            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassSheetRadius },
-            Margin = AppLayout.GlassSheetOverlap,
-            Padding = new Thickness(18),
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassCardRadius },
+            Padding = new Thickness(16),
             Content = new VerticalStackLayout
             {
-                Spacing = AppLayout.SpacingSection,
+                Spacing = 12,
                 Children =
                 {
+                    hero,
+                    idRow,
                     new VerticalStackLayout
                     {
-                        Spacing = AppLayout.SpacingSmall,
+                        Spacing = 3,
                         Children =
                         {
-                            new Label { FontSize = AppFontSizes.PageTitle, FontAttributes = AppFonts.Bold, HorizontalTextAlignment = TextAlignment.Center }
+                            new Label { FontSize = AppFontSizes.SectionTitle, FontAttributes = AppFonts.Bold, LineBreakMode = LineBreakMode.WordWrap }
                                 .Bind(Label.TextProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.Title)}")
                                 .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark),
 
-                            new Label { FontSize = AppFontSizes.Subtitle, HorizontalTextAlignment = TextAlignment.Center }
+                            new Label { FontSize = AppFontSizes.Body, LineBreakMode = LineBreakMode.WordWrap }
                                 .Bind(Label.TextProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.TranslatedTitle)}")
-                                .Bind(VisualElement.IsVisibleProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.TranslatedTitle)}", converter: new EmptyStringToFalseConverter())
+                                .Bind(VisualElement.IsVisibleProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.TranslatedTitle)}", converter: EmptyStringToFalseConverter.Instance)
                                 .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark)
                         }
                     },
-
-                    chips,
-                    actions,
-
-                    new FlexLayout
+                    creditsWell,
+                    statusRow,
+                    GlassTheme.HairlineHorizontal(new Thickness(0, 2)),
+                    new VerticalStackLayout
                     {
-                        Wrap = FlexWrap.Wrap,
-                        JustifyContent = FlexJustify.Center,
-                        AlignItems = FlexAlignItems.Center,
-                        AlignContent = FlexAlignContent.Center,
-                        Direction = FlexDirection.Row
+                        Spacing = 8,
+                        Children = { playPrimaryButton, fromStartButton, extrasButton }
+                    },
+                    GlassTheme.HairlineHorizontal(new Thickness(0, 2)),
+                    new VerticalStackLayout
+                    {
+                        Spacing = 8,
+                        Children =
+                        {
+                            GlassTheme.SectionLabel("WORK TOOLS").Invoke(l => l.Margin = new Thickness(0)),
+                            toolsRow,
+                            cancelTranslateButton,
+                            translationNote
+                        }
                     }
-                    .Bind(BindableLayout.ItemsSourceProperty, nameof(AlbumViewModel.GenreTags))
-                    .ItemTemplate(new DataTemplate(() =>
-                    {
-                        return GlassTheme.Chip(new Label { FontSize = AppFontSizes.Caption }
-                            .Bind(Label.TextProperty, ".")
-                            .AppThemeBinding(Label.TextColorProperty, AppColors.TextFormLabelLight, AppColors.TextFormLabelDark))
-                            .Margin(new Thickness(3));
-                    }))
                 }
             }
         }.Glass(strong: true, elevated: true);
 
-        var scenesHeader = new Grid
+        _metaColumnContent = new VerticalStackLayout
         {
-            ColumnDefinitions = Columns.Define(Star, Auto),
-            Margin = new Thickness(2, 4, 2, 0),
-            Children =
-            {
-                GlassTheme.SectionLabel("SCENES").Column(0),
-                new Label
-                {
-                    FontSize = AppFontSizes.Caption,
-                    HorizontalTextAlignment = TextAlignment.End,
-                    VerticalTextAlignment = TextAlignment.Center
-                }
-                .Bind(Label.TextProperty, nameof(AlbumViewModel.SceneCountText))
-                .AppThemeBinding(Label.TextColorProperty, AppColors.TextTertiaryLight, AppColors.TextSecondaryDark)
-                .Column(1)
-            }
+            Spacing = AppLayout.SpacingLarge,
+            Children = { metaSheet }
         };
 
+        // Scenes header card with Variant Switcher directly attached to the scene list it filters.
         _variantHost = new VerticalStackLayout
         {
-            Spacing = AppLayout.SpacingSmall,
+            Spacing = 6,
             IsVisible = false
         };
 
-        // Cover and metadata live in the list header so the page is one virtualised scroll; in a row above the
-        // list they could take the whole phone screen and leave the scenes no height.
-        var header = new VerticalStackLayout
+        var scenesHeaderCard = new Border
         {
-            Spacing = AppLayout.GlassSectionGap,
-            Padding = new Thickness(0, 6, 0, 0),
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassBarRadius },
+            Padding = new Thickness(14, 12),
+            Margin = new Thickness(0, 0, 0, 8),
+            Content = new VerticalStackLayout
+            {
+                Spacing = 10,
+                Children =
+                {
+                    new Grid
+                    {
+                        ColumnDefinitions = Columns.Define(Star, Auto),
+                        Children =
+                        {
+                            GlassTheme.SectionLabel("SCENES").Invoke(l => l.Margin = new Thickness(0)).Column(0),
+                            GlassTheme.MetaTag(new Label { FontSize = AppFontSizes.Overline, FontAttributes = AppFonts.Bold }
+                                .Bind(Label.TextProperty, nameof(AlbumViewModel.SceneCountText))
+                                .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark))
+                            .Column(1)
+                        }
+                    },
+                    _variantHost
+                }
+            }
+        }.Glass();
+
+        _compactHeaderHost = new VerticalStackLayout
+        {
+            Spacing = AppLayout.SpacingSection,
+            Padding = new Thickness(0, 4, 0, 0),
             Children =
             {
-                hero,
-                metaSheet,
-                _variantHost,
-                scenesHeader
+                _metaColumnContent,
+                scenesHeaderCard
             }
         };
 
-        // Folder headers are flat rows rather than CollectionView groups, which rendered only one group on Android.
+        _listFooter = new BoxView { HeightRequest = AppLayout.PlayerReserve, Color = Colors.Transparent };
+
         var trackList = new CollectionView
         {
             ItemsSource = _rows,
@@ -265,36 +323,120 @@ public class AlbumPage : ContentPage
                 HorizontalTextAlignment = TextAlignment.Center,
                 Margin = new Thickness(0, 24)
             }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
-            Header = header,
-            Footer = new BoxView { HeightRequest = AppLayout.PlayerReserve, Color = Colors.Transparent },
-            Margin = new Thickness(16, 0)
+            Header = _compactHeaderHost,
+            Footer = _listFooter
         };
 
-        var body = trackList;
+        _leftMetaScroll = new ScrollView
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Never,
+            IsVisible = false
+        };
 
-        var scaffold = new GlassScaffold("Work", back: true);
-        // The bar carries the work's own name, so a long scene list still says what is open when scrolled.
-        scaffold.TitleLabel.SetBinding(Label.TextProperty, new Binding(
-            $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.Title)}")
+        _splitGrid = new Grid
+        {
+            Padding = new Thickness(16, 4, 16, 0),
+            ColumnDefinitions = Columns.Define(new GridLength(0), Star),
+            ColumnSpacing = 0,
+            Children =
+            {
+                _leftMetaScroll.Column(0),
+                trackList.Column(1)
+            }
+        };
+
+        _scaffold = new GlassScaffold("Work", back: true);
+        _scaffold.TitleLabel.SetBinding(Label.TextProperty, new Binding($"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.Title)}")
         {
             FallbackValue = "Work",
             TargetNullValue = "Work"
         });
-        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, cacheService) } };
+        _scaffold.SubtitleLabel.SetBinding(Label.TextProperty, new Binding($"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.Circle)}"));
+        _scaffold.SubtitleLabel.Bind(VisualElement.IsVisibleProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.Circle)}", converter: EmptyStringToFalseConverter.Instance);
+
+        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, cacheService, aboveBottomNav: false) } };
         var dockHost = new Grid { Children = { new TransportDock(audioService, cacheService) }, IsVisible = false };
 
-        scaffold.LayoutModeChanged += (_, wide) =>
+        _scaffold.LayoutModeChanged += (_, wide) =>
         {
             compactPlayerHost.IsVisible = !wide;
             dockHost.IsVisible = wide;
+            ApplyResponsiveLayout(wide);
+            UpdateBottomReserves();
         };
 
-        scaffold.SetBody(new Grid { Children = { body, loading } });
-        scaffold.AddOverlay(compactPlayerHost);
-        scaffold.AddOverlay(dockHost);
+        _scaffold.SetBody(new Grid { Children = { _splitGrid, loading } });
+        _scaffold.AddOverlay(compactPlayerHost);
+        _scaffold.AddOverlay(dockHost);
 
-        Content = scaffold;
+        Content = _scaffold;
+        UpdateBottomReserves();
+    }
 
+    private void ApplyResponsiveLayout(bool wide)
+    {
+        if (wide)
+        {
+            if (_compactHeaderHost.Children.Contains(_metaColumnContent))
+                _compactHeaderHost.Children.Remove(_metaColumnContent);
+            _leftMetaScroll.Content = _metaColumnContent;
+            _leftMetaScroll.IsVisible = true;
+            _splitGrid.ColumnDefinitions[0].Width = new GridLength(AppBreakpoints.AlbumMetaWidth);
+            _splitGrid.ColumnSpacing = AppLayout.SpacingSection;
+        }
+        else
+        {
+            _leftMetaScroll.IsVisible = false;
+            _leftMetaScroll.Content = null;
+            if (!_compactHeaderHost.Children.Contains(_metaColumnContent))
+                _compactHeaderHost.Children.Insert(0, _metaColumnContent);
+            _splitGrid.ColumnDefinitions[0].Width = new GridLength(0);
+            _splitGrid.ColumnSpacing = 0;
+        }
+    }
+
+    private void UpdateBottomReserves()
+    {
+        var hasPlayer = _audioService.CurrentTrack != null;
+        var reserve = _scaffold.IsWide
+            ? (hasPlayer ? AppLayout.PlayerReserveDesktop : 20)
+            : (hasPlayer ? AppLayout.PlayerReserve : 20);
+
+        _listFooter.HeightRequest = reserve;
+        _leftMetaScroll.Padding = new Thickness(0, 0, 0, reserve);
+    }
+
+    private static Grid StaticCreditRow(string role, string valuePath)
+    {
+        var row = new Grid
+        {
+            ColumnDefinitions = Columns.Define(Auto, Star),
+            ColumnSpacing = 10,
+            Children =
+            {
+                new Label
+                {
+                    Text = role,
+                    FontSize = AppFontSizes.Overline,
+                    FontAttributes = AppFonts.Bold,
+                    CharacterSpacing = 1.2,
+                    WidthRequest = 54,
+                    VerticalOptions = LayoutOptions.Start
+                }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark).Column(0),
+
+                new Label
+                {
+                    FontSize = AppFontSizes.DetailText,
+                    LineBreakMode = LineBreakMode.WordWrap
+                }
+                .Bind(Label.TextProperty, valuePath)
+                .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark)
+                .Column(1)
+            }
+        };
+
+        row.Bind(VisualElement.IsVisibleProperty, valuePath, converter: EmptyStringToFalseConverter.Instance);
+        return row;
     }
 
     private DataTemplate BuildRowSelector(AudioService audioService) => new RowTemplateSelector
@@ -343,9 +485,7 @@ public class AlbumPage : ContentPage
         {
             foreach (var subAlbum in viewModel.GetVisibleSubAlbums())
             {
-                // The main folder (files directly in the work) gets a header too, so it can be collapsed like the rest.
                 _rows.Add(AlbumRow.ForHeader(subAlbum));
-
                 if (!subAlbum.IsExpanded) continue;
 
                 var scene = 1;
@@ -372,44 +512,56 @@ public class AlbumPage : ContentPage
         _variantHost.IsVisible = plan.HasMultipleVariants;
         if (!plan.HasMultipleVariants) return;
 
+        var flow = new FlexLayout
+        {
+            Wrap = FlexWrap.Wrap,
+            Direction = FlexDirection.Row,
+            AlignItems = FlexAlignItems.Center
+        };
+
         if (plan.HasFormatVariants)
-            _variantHost.Children.Add(BuildVariantRow("FORMAT", plan.Formats, viewModel.SelectedFormat, viewModel.ShowAllFolders, viewModel.SelectFormat));
+            flow.Children.Add(BuildVariantCapsule("FORMAT", plan.Formats, viewModel.SelectedFormat, viewModel.ShowAllFolders, viewModel.SelectFormat));
 
         if (plan.HasEditionVariants)
-            _variantHost.Children.Add(BuildVariantRow("EDITION", plan.Editions, viewModel.SelectedEdition, viewModel.ShowAllFolders, viewModel.SelectEdition));
+            flow.Children.Add(BuildVariantCapsule("EDITION", plan.Editions, viewModel.SelectedEdition, viewModel.ShowAllFolders, viewModel.SelectEdition));
 
         var allBtn = GlassTheme.PillButton(
-            viewModel.ShowAllFolders ? "Showing all folders" : "Show all folders",
+            viewModel.ShowAllFolders ? "\u2713 All folders" : "Show all folders",
             AppFontSizes.Caption,
             accent: viewModel.ShowAllFolders,
-            height: 28);
-        allBtn.HorizontalOptions = LayoutOptions.Start;
+            height: 30);
+        allBtn.Padding = new Thickness(12, 0);
+        allBtn.Margin = new Thickness(0, 0, 0, 4);
         allBtn.Clicked += (_, _) => viewModel.ToggleShowAllFolders();
-        _variantHost.Children.Add(allBtn);
+        flow.Children.Add(allBtn);
+
+        _variantHost.Children.Add(flow);
     }
 
-    private static View BuildVariantRow(string label, IReadOnlyList<string> options, string? selected, bool showAll, Action<string> onSelect)
+    private static View BuildVariantCapsule(string label, IReadOnlyList<string> options, string? selected, bool showAll, Action<string> onSelect)
     {
-        var pills = new HorizontalStackLayout { Spacing = AppLayout.SpacingSmall };
-        pills.Children.Add(new Label
+        var items = options.Select(opt => (opt, opt, (Action)(() => onSelect(opt)))).ToArray();
+        var seg = new GlassSegmentedControl(26, items);
+        seg.SetActive(showAll ? null : selected);
+
+        return new HorizontalStackLayout
         {
-            Text = label,
-            FontSize = AppFontSizes.Overline,
-            FontAttributes = AppFonts.Bold,
-            CharacterSpacing = 1.2,
+            Spacing = 6,
             VerticalOptions = LayoutOptions.Center,
-            Margin = new Thickness(0, 0, 4, 0)
-        }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark));
-
-        foreach (var option in options)
-        {
-            var isActive = !showAll && string.Equals(option, selected, StringComparison.OrdinalIgnoreCase);
-            var btn = GlassTheme.PillButton(option, AppFontSizes.Caption, accent: isActive, height: 28);
-            btn.Clicked += (_, _) => onSelect(option);
-            pills.Children.Add(btn);
-        }
-
-        return new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = pills };
+            Margin = new Thickness(0, 0, 10, 4),
+            Children =
+            {
+                new Label
+                {
+                    Text = label,
+                    FontSize = AppFontSizes.Overline,
+                    FontAttributes = AppFonts.Bold,
+                    CharacterSpacing = 1.2,
+                    VerticalOptions = LayoutOptions.Center
+                }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
+                seg
+            }
+        };
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -430,10 +582,12 @@ public class AlbumPage : ContentPage
             RebuildRows(viewModel);
     }
 
-    /// <summary>
-    /// Builds the rows immediately as well as on change: the album usually arrives through the query property
-    /// before the page appears, so waiting for a change alone leaves the list empty.
-    /// </summary>
+    private void OnAudioPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AudioService.CurrentTrack))
+            MainThread.BeginInvokeOnMainThread(UpdateBottomReserves);
+    }
+
     protected override void OnAppearing()
     {
         base.OnAppearing();
@@ -449,6 +603,10 @@ public class AlbumPage : ContentPage
             viewModel.ExtrasChanged += OnExtrasChanged;
             RebuildRows(viewModel);
         }
+
+        _audioService.PropertyChanged -= OnAudioPropertyChanged;
+        _audioService.PropertyChanged += OnAudioPropertyChanged;
+        UpdateBottomReserves();
     }
 
     protected override void OnDisappearing()
@@ -461,6 +619,7 @@ public class AlbumPage : ContentPage
             viewModel.Cleanup();
         }
 
+        _audioService.PropertyChanged -= OnAudioPropertyChanged;
         base.OnDisappearing();
     }
 
@@ -479,7 +638,6 @@ public class AlbumPage : ContentPage
             return;
         }
 
-        // Mutate only this folder's rows in place so CollectionView preserves scroll position.
         var expand = !row.SubAlbum.IsExpanded;
         row.SubAlbum.IsExpanded = expand;
         _rows[headerIndex] = AlbumRow.ForHeader(row.SubAlbum);
@@ -528,6 +686,7 @@ public class AlbumPage : ContentPage
                 _rows.RemoveAt(removeAt);
         }
     }
+
     private static Grid BuildHeroCover()
     {
         var pathBinding = $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.CoverImagePath)}";
@@ -548,12 +707,12 @@ public class AlbumPage : ContentPage
             $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.IsNsfw)}",
             revealedBindingPath: nameof(AlbumViewModel.IsCoverRevealed)));
 
-        // Darkens the bottom so the overlapping metadata sheet reads as depth, not as a seam.
         cover.Children.Add(new Border
         {
             StrokeThickness = 0,
             VerticalOptions = LayoutOptions.End,
-            HeightRequest = 130,
+            HeightRequest = 90,
+            InputTransparent = true,
             Background = new LinearGradientBrush
             {
                 StartPoint = new Point(0, 0),
@@ -569,24 +728,11 @@ public class AlbumPage : ContentPage
         cover.Children.Add(new Border
         {
             BackgroundColor = AppColors.RjBadge,
-            Padding = new Thickness(8, 4),
-            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+            Padding = new Thickness(8, 3),
+            StrokeShape = new RoundRectangle { CornerRadius = 6 },
             HorizontalOptions = LayoutOptions.Start,
             VerticalOptions = LayoutOptions.Start,
-            Margin = new Thickness(12),
-            Content = new Label { TextColor = Colors.White, FontSize = AppFontSizes.Caption, FontAttributes = AppFonts.Bold }
-                .Bind(Label.TextProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.ProductBadgeText)}")
-        }
-        .Bind(VisualElement.IsVisibleProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.HasProductBadge)}"));
-
-        cover.Children.Add(new Border
-        {
-            BackgroundColor = AppColors.RjBadge,
-            Padding = new Thickness(8, 4),
-            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
-            HorizontalOptions = LayoutOptions.End,
-            VerticalOptions = LayoutOptions.Start,
-            Margin = new Thickness(12),
+            Margin = new Thickness(10),
             Content = new Label
             {
                 Text = "R-18",
@@ -601,11 +747,11 @@ public class AlbumPage : ContentPage
         cover.Children.Add(new Border
         {
             BackgroundColor = AppColors.CoverBadgeFill,
-            Padding = new Thickness(8, 4),
-            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
-            HorizontalOptions = LayoutOptions.End,
+            Padding = new Thickness(8, 3),
+            StrokeShape = new RoundRectangle { CornerRadius = 6 },
+            HorizontalOptions = LayoutOptions.Start,
             VerticalOptions = LayoutOptions.Start,
-            Margin = new Thickness(12),
+            Margin = new Thickness(10),
             Content = new Label
             {
                 Text = "ALL AGE",
@@ -617,7 +763,22 @@ public class AlbumPage : ContentPage
         }
         .Bind(VisualElement.IsVisibleProperty, $"{nameof(AlbumViewModel.Album)}.{nameof(WorkMetadata.IsSfw)}"));
 
+        // Temporary artwork reveal sits directly on the cover surface it unmasks.
+        var revealCoverPill = GlassTheme.PillButton("Reveal cover", AppFontSizes.Caption, height: 30)
+            .Bind(Button.TextProperty, nameof(AlbumViewModel.RevealCoverButtonText))
+            .Bind(Button.CommandProperty, nameof(AlbumViewModel.ToggleRevealCoverCommand))
+            .Bind(VisualElement.IsVisibleProperty, nameof(AlbumViewModel.IsCoverMaskedByPolicy))
+            .Invoke(b =>
+            {
+                b.Padding = new Thickness(12, 0);
+                b.HorizontalOptions = LayoutOptions.End;
+                b.VerticalOptions = LayoutOptions.End;
+                b.Margin = new Thickness(10);
+                SemanticProperties.SetDescription(b, "Temporarily reveal or hide cover artwork");
+            });
+
+        cover.Children.Add(revealCoverPill);
+
         return cover;
     }
-
 }

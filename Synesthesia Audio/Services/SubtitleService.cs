@@ -35,13 +35,27 @@ public sealed partial class SubtitleService : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAnySubtitleOrScript))]
+    [NotifyPropertyChangedFor(nameof(SubtitleBadgeText))]
+    [NotifyPropertyChangedFor(nameof(SubtitleButtonTooltip))]
     private bool _hasTimedSubtitles;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAnySubtitleOrScript))]
+    [NotifyPropertyChangedFor(nameof(SubtitleBadgeText))]
+    [NotifyPropertyChangedFor(nameof(SubtitleButtonTooltip))]
     private bool _hasPlainScript;
 
     public bool HasAnySubtitleOrScript => HasTimedSubtitles || HasPlainScript;
+
+    public string SubtitleBadgeText => HasTimedSubtitles
+        ? "\u25CF CC"
+        : (HasPlainScript ? "TXT" : "CC \u2014");
+
+    public string SubtitleButtonTooltip => HasTimedSubtitles
+        ? "Synced subtitles loaded — open reader"
+        : (HasPlainScript
+            ? "Unsynced plain text script available — open reader"
+            : "No subtitle or script file (.lrc, .vtt, .srt, .txt) found for this scene");
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanTranslateToEnglish))]

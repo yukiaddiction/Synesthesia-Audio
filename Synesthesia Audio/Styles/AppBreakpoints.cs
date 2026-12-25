@@ -7,11 +7,12 @@ public static class AppBreakpoints
 {
     public const double Wide = 1000;
 
-    public const double SidebarWidth = 264;
-    public const double PreviewPaneWidth = 340;
-    public const double AlbumMetaWidth = 380;
+    public const double SidebarWidth = 248;
+    public const double PreviewPaneWidth = 336;
+    public const double AlbumMetaWidth = 368;
+    public const double PlaylistRailWidth = 280;
     public const double TransportDockHeight = 76;
-    public const double SettingsRailWidth = 220;
+    public const double SettingsRailWidth = 224;
 
     // Caps line length so text stays readable on wide windows.
     public const double ReaderMaxWidth = 820;

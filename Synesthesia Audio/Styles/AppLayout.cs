@@ -72,4 +72,9 @@ public static class AppLayout
 
     // Content keeps clear of the floating player, which is one cast line taller than the old bar.
     public const double PlayerReserve = 150;
+    public const double PlayerReserveDesktop = 118;
+    public const double BottomNavHeight = 56;
+    public const double BottomNavReserve = 74;
+    public const double PlayerReserveCompactWithNav = 224;
+    public static readonly Thickness FloatingPlayerMarginWithNav = new Thickness(15, 10, 15, 76);
 }

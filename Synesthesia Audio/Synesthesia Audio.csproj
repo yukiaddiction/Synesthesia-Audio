@@ -67,9 +67,15 @@
 		     2.5.3: patch - fix Additional Materials file/item selection across PDF, Scripts, and
 		     Images tabs on Android, preserve viewer state on resume, and overhaul the in-app PDF
 		     reader with real zoom/pinch/swipe/RTL controls, bottom page scrubber, fullscreen mode,
-		     dynamic player reserve, and 5-page LRU caching with adjacent-page prefetch. -->
-		<ApplicationDisplayVersion>2.5.3</ApplicationDisplayVersion>
-		<ApplicationVersion>13</ApplicationVersion>
+		     dynamic player reserve, and 5-page LRU caching with adjacent-page prefetch.
+		     2.6.0: minor - whole-app Frosted Aurora Glassmorphism UX restructure: unified 3-destination
+		     navigation (desktop sidebar + phone bottom nav) with global Privacy Shield, unified Shelf
+		     Filter Deck and inline scan banner, desktop 2-column Work Detail and Master-Detail Playlists,
+		     5-category Settings with segmented controls, honest read-only vs interactive affordances
+		     (3-state CC/TXT subtitle badge, live translation cooldown, PDF pan-mode cue, WebDAV sidecar
+		     notice), and unified glass sheets for Edit Work, Cloud Picker, PIN Prompt, and About. -->
+		<ApplicationDisplayVersion>2.6.0</ApplicationDisplayVersion>
+		<ApplicationVersion>14</ApplicationVersion>
 
 		<!-- To develop, package, and publish an app to the Microsoft Store, see: https://aka.ms/MauiTemplateUnpackaged -->
 		<WindowsPackageType>None</WindowsPackageType>

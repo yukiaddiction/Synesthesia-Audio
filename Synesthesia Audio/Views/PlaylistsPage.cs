@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using CommunityToolkit.Maui.Markup;
 using Microsoft.Maui.Controls.Shapes;
 using Synesthesia_Audio.Converters;
@@ -10,64 +11,101 @@ using static CommunityToolkit.Maui.Markup.GridRowsColumns;
 
 namespace Synesthesia_Audio.Views;
 
+/// <summary>
+/// Cross-work Playlists screen:
+/// - Desktop (>=1000px): Split Master-Detail (left playlist list rail + right detail header & queue).
+/// - Phone (<1000px): Compact horizontal playlist switcher above the selected playlist queue.
+/// Surfaces R-18 badges upfront and uses crimson DangerPill strictly for destructive removal actions.
+/// </summary>
 public sealed class PlaylistsPage : ContentPage
 {
     private readonly PlaylistsViewModel _viewModel;
+    private readonly AudioService _audioService;
+    private readonly GlassScaffold _scaffold;
+    private readonly CollectionView _masterList;
+    private readonly CollectionView _itemsList;
+    private readonly BoxView _itemsFooter;
 
     public PlaylistsPage(PlaylistsViewModel viewModel, AudioService audioService, LibraryCacheService cacheService)
     {
         _viewModel = viewModel;
+        _audioService = audioService;
         BindingContext = viewModel;
         Title = "Playlists";
         Shell.SetNavBarIsVisible(this, false);
 
-        var scaffold = new GlassScaffold("Playlists", "Mix scenes across works and storefronts");
+        _scaffold = new GlassScaffold("Playlists", "Mix scenes across works and storefronts", showBottomNav: true);
 
-        var newButton = GlassTheme.PillButton("+ New", AppFontSizes.Caption, accent: true, height: 32)
-            .Bind(Button.CommandProperty, nameof(PlaylistsViewModel.CreatePlaylistCommand));
-        scaffold.Actions.Add(newButton);
+        var newButton = GlassTheme.PillButton("+ New", AppFontSizes.Caption, accent: true, height: 34)
+            .Bind(Button.CommandProperty, nameof(PlaylistsViewModel.CreatePlaylistCommand))
+            .Invoke(b => b.Padding = new Thickness(14, 0));
+        _scaffold.Actions.Add(newButton);
 
-        var playlistPicker = new CollectionView
+        // Desktop vertical master rail + Phone horizontal selector share the same CollectionView via ItemsLayout swap.
+        _masterList = new CollectionView
         {
             ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 8 },
-            HeightRequest = 44,
             SelectionMode = SelectionMode.None,
-            ItemTemplate = new DataTemplate(() =>
-            {
-                var label = new Label
-                {
-                    FontSize = AppFontSizes.Body,
-                    FontAttributes = AppFonts.Bold,
-                    VerticalOptions = LayoutOptions.Center
-                }
-                .Bind(Label.TextProperty, nameof(UserPlaylist.Name))
-                .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
-
-                var count = new Label
-                {
-                    FontSize = AppFontSizes.Caption,
-                    VerticalOptions = LayoutOptions.Center
-                }
-                .Bind(Label.TextProperty, nameof(UserPlaylist.SummaryText))
-                .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
-
-                var chip = new Border
-                {
-                    StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassPillRadius },
-                    Padding = new Thickness(14, 6),
-                    VerticalOptions = LayoutOptions.Center,
-                    Content = new HorizontalStackLayout { Spacing = 8, Children = { label, count } }
-                }.Glass();
-
-                var tap = new TapGestureRecognizer();
-                tap.SetBinding(TapGestureRecognizer.CommandProperty, new Binding(nameof(PlaylistsViewModel.SelectPlaylistCommand), source: viewModel));
-                tap.SetBinding(TapGestureRecognizer.CommandParameterProperty, ".");
-                chip.GestureRecognizers.Add(tap);
-                return chip;
-            })
+            ItemTemplate = new DataTemplate(() => BuildPlaylistCard(viewModel))
         }
         .Bind(CollectionView.ItemsSourceProperty, nameof(PlaylistsViewModel.Playlists))
         .Bind(VisualElement.IsVisibleProperty, nameof(PlaylistsViewModel.HasPlaylists));
+
+        var railHint = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+            Padding = new Thickness(10, 8),
+            IsVisible = false,
+            Content = new Label
+            {
+                Text = "Add scenes using + on any track in a work. Reorder with \u2191/\u2193. Deleting a playlist never removes your audio files.",
+                FontSize = AppFontSizes.Overline,
+                LineBreakMode = LineBreakMode.WordWrap
+            }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark)
+        }.GlassRecessed();
+
+        var railSectionLabel = GlassTheme.SectionLabel("YOUR PLAYLISTS")
+            .Invoke(l =>
+            {
+                l.Margin = new Thickness(4, 2, 0, 4);
+                l.IsVisible = false;
+            });
+
+        var masterPane = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassCardRadius },
+            Padding = new Thickness(10),
+            Content = new Grid
+            {
+                RowDefinitions = Rows.Define(Auto, Star, Auto),
+                RowSpacing = 8,
+                Children =
+                {
+                    railSectionLabel.Row(0),
+                    _masterList.Row(1),
+                    railHint.Row(2)
+                }
+            }
+        }
+        .Bind(VisualElement.IsVisibleProperty, nameof(PlaylistsViewModel.HasPlaylists))
+        .Glass(strong: true, elevated: true);
+
+        var r18HeaderBadge = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = 6 },
+            StrokeThickness = 0,
+            Padding = new Thickness(8, 2),
+            BackgroundColor = AppColors.RjBadge,
+            VerticalOptions = LayoutOptions.Center,
+            Content = new Label
+            {
+                Text = "Contains R-18",
+                FontSize = AppFontSizes.Overline,
+                FontAttributes = AppFonts.Bold,
+                TextColor = Colors.White
+            }
+        }
+        .Bind(VisualElement.IsVisibleProperty, nameof(PlaylistsViewModel.SelectedPlaylistContainsNsfw));
 
         var playlistHeader = new Border
         {
@@ -81,13 +119,21 @@ public sealed class PlaylistsPage : ContentPage
                 {
                     new VerticalStackLayout
                     {
-                        Spacing = 2,
+                        Spacing = 3,
                         VerticalOptions = LayoutOptions.Center,
                         Children =
                         {
-                            new Label { FontSize = AppFontSizes.GroupTitle, FontAttributes = AppFonts.Bold }
-                                .Bind(Label.TextProperty, nameof(PlaylistsViewModel.SelectedPlaylistTitle))
-                                .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark),
+                            new HorizontalStackLayout
+                            {
+                                Spacing = 8,
+                                Children =
+                                {
+                                    new Label { FontSize = AppFontSizes.GroupTitle, FontAttributes = AppFonts.Bold, LineBreakMode = LineBreakMode.TailTruncation }
+                                        .Bind(Label.TextProperty, nameof(PlaylistsViewModel.SelectedPlaylistTitle))
+                                        .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark),
+                                    r18HeaderBadge
+                                }
+                            },
                             new Label { FontSize = AppFontSizes.Caption }
                                 .Bind(Label.TextProperty, nameof(PlaylistsViewModel.SelectedPlaylistSummary))
                                 .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark)
@@ -104,7 +150,7 @@ public sealed class PlaylistsPage : ContentPage
                                 .Bind(Button.CommandProperty, nameof(PlaylistsViewModel.PlayPlaylistCommand)),
                             GlassTheme.PillButton("Rename", AppFontSizes.Caption, height: 32)
                                 .Bind(Button.CommandProperty, nameof(PlaylistsViewModel.RenamePlaylistCommand)),
-                            GlassTheme.PillButton("Delete", AppFontSizes.Caption, height: 32)
+                            GlassTheme.DangerPill("Delete", AppFontSizes.Caption, height: 32)
                                 .Bind(Button.CommandProperty, nameof(PlaylistsViewModel.DeletePlaylistCommand))
                         }
                     }.Column(1)
@@ -114,7 +160,9 @@ public sealed class PlaylistsPage : ContentPage
         .Bind(VisualElement.IsVisibleProperty, nameof(PlaylistsViewModel.HasSelectedPlaylist))
         .Glass(strong: true, elevated: true);
 
-        var itemsList = new CollectionView
+        _itemsFooter = new BoxView { HeightRequest = AppLayout.PlayerReserve, Color = Colors.Transparent };
+
+        _itemsList = new CollectionView
         {
             SelectionMode = SelectionMode.None,
             EmptyView = new Label
@@ -124,11 +172,22 @@ public sealed class PlaylistsPage : ContentPage
                 HorizontalTextAlignment = TextAlignment.Center,
                 Margin = new Thickness(24, 36)
             }.AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark),
-            Footer = new BoxView { HeightRequest = AppLayout.PlayerReserve, Color = Colors.Transparent },
+            Footer = _itemsFooter,
             ItemTemplate = new DataTemplate(() => BuildTrackRow(viewModel))
         }
         .Bind(CollectionView.ItemsSourceProperty, nameof(PlaylistsViewModel.SelectedItems))
         .Bind(VisualElement.IsVisibleProperty, nameof(PlaylistsViewModel.HasSelectedPlaylist));
+
+        var detailColumn = new Grid
+        {
+            RowDefinitions = Rows.Define(Auto, Star),
+            RowSpacing = AppLayout.SpacingLarge,
+            Children =
+            {
+                playlistHeader.Row(0),
+                _itemsList.Row(1)
+            }
+        };
 
         var emptyState = new Border
         {
@@ -156,32 +215,139 @@ public sealed class PlaylistsPage : ContentPage
         .Bind(VisualElement.IsVisibleProperty, nameof(PlaylistsViewModel.HasPlaylists), converter: InvertedBoolConverter.Instance)
         .Glass(strong: true, elevated: true);
 
-        var body = new Grid
+        var splitHost = new Grid
         {
-            Padding = new Thickness(16, 6, 16, 0),
-            RowDefinitions = Rows.Define(Auto, Auto, Star),
-            RowSpacing = AppLayout.SpacingMedium,
+            Padding = new Thickness(16, 4, 16, 0),
+            RowDefinitions = Rows.Define(Auto, Star),
+            ColumnDefinitions = Columns.Define(Star),
+            RowSpacing = AppLayout.SpacingLarge,
+            ColumnSpacing = AppLayout.SpacingSection,
             Children =
             {
-                playlistPicker.Row(0),
-                playlistHeader.Row(1),
-                new Grid { Children = { itemsList, emptyState } }.Row(2)
+                masterPane,
+                detailColumn
             }
         };
 
-        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, cacheService) } };
+        Grid.SetRow(masterPane, 0);
+        Grid.SetRow(detailColumn, 1);
+
+        var compactPlayerHost = new Grid { Children = { new FloatingPlayerBar(audioService, cacheService, aboveBottomNav: true) } };
         var dockHost = new Grid { Children = { new TransportDock(audioService, cacheService) }, IsVisible = false };
 
-        scaffold.LayoutModeChanged += (_, wide) =>
+        _scaffold.LayoutModeChanged += (_, wide) =>
         {
             compactPlayerHost.IsVisible = !wide;
             dockHost.IsVisible = wide;
+
+            if (wide)
+            {
+                splitHost.RowDefinitions = Rows.Define(Star);
+                splitHost.ColumnDefinitions = Columns.Define(AppBreakpoints.PlaylistRailWidth, Star);
+                Grid.SetRow(masterPane, 0);
+                Grid.SetColumn(masterPane, 0);
+                Grid.SetRow(detailColumn, 0);
+                Grid.SetColumn(detailColumn, 1);
+
+                _masterList.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Vertical) { ItemSpacing = 6 };
+                _masterList.HeightRequest = -1;
+                masterPane.HeightRequest = -1;
+                railSectionLabel.IsVisible = true;
+                railHint.IsVisible = true;
+            }
+            else
+            {
+                splitHost.RowDefinitions = Rows.Define(Auto, Star);
+                splitHost.ColumnDefinitions = Columns.Define(Star);
+                Grid.SetRow(masterPane, 0);
+                Grid.SetColumn(masterPane, 0);
+                Grid.SetRow(detailColumn, 1);
+                Grid.SetColumn(detailColumn, 0);
+
+                _masterList.ItemsLayout = new LinearItemsLayout(ItemsLayoutOrientation.Horizontal) { ItemSpacing = 8 };
+                _masterList.HeightRequest = 52;
+                masterPane.HeightRequest = -1;
+                railSectionLabel.IsVisible = false;
+                railHint.IsVisible = false;
+            }
+
+            UpdateBottomReserves(masterPane);
         };
 
-        scaffold.SetBody(body);
-        scaffold.AddOverlay(compactPlayerHost);
-        scaffold.AddOverlay(dockHost);
-        Content = scaffold;
+        _scaffold.SetBody(new Grid { Children = { splitHost, emptyState } });
+        _scaffold.AddOverlay(compactPlayerHost);
+        _scaffold.AddOverlay(dockHost);
+        Content = _scaffold;
+
+        _masterPane = masterPane;
+        UpdateBottomReserves(masterPane);
+    }
+
+    private readonly Border _masterPane;
+
+    private void UpdateBottomReserves(Border masterPane)
+    {
+        var hasPlayer = _audioService.CurrentTrack != null;
+        double reserve = _scaffold.IsWide
+            ? (hasPlayer ? AppLayout.PlayerReserveDesktop : 16)
+            : (hasPlayer ? AppLayout.PlayerReserveCompactWithNav : AppLayout.BottomNavReserve);
+
+        _itemsFooter.HeightRequest = reserve;
+        masterPane.Margin = _scaffold.IsWide ? new Thickness(0, 0, 0, reserve) : Thickness.Zero;
+    }
+
+    private static View BuildPlaylistCard(PlaylistsViewModel viewModel)
+    {
+        var title = new Label
+        {
+            FontSize = AppFontSizes.BodyBold,
+            FontAttributes = AppFonts.Bold,
+            LineBreakMode = LineBreakMode.TailTruncation,
+            MaxLines = 1
+        }
+        .Bind(Label.TextProperty, nameof(UserPlaylist.Name))
+        .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
+
+        var count = new Label
+        {
+            FontSize = AppFontSizes.Caption,
+            VerticalOptions = LayoutOptions.Center
+        }
+        .Bind(Label.TextProperty, nameof(UserPlaylist.SummaryText))
+        .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
+
+        var r18Badge = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = 5 },
+            StrokeThickness = 0,
+            Padding = new Thickness(6, 1),
+            BackgroundColor = AppColors.RjBadge,
+            VerticalOptions = LayoutOptions.Center,
+            Content = new Label { Text = "R-18", FontSize = AppFontSizes.Overline, FontAttributes = AppFonts.Bold, TextColor = Colors.White }
+        }
+        .Bind(VisualElement.IsVisibleProperty, nameof(UserPlaylist.ContainsNsfw));
+
+        var card = new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+            Padding = new Thickness(12, 8),
+            Content = new VerticalStackLayout
+            {
+                Spacing = 2,
+                VerticalOptions = LayoutOptions.Center,
+                Children =
+                {
+                    title,
+                    new HorizontalStackLayout { Spacing = 6, Children = { count, r18Badge } }
+                }
+            }
+        }.GlassSoft();
+
+        var tap = new TapGestureRecognizer();
+        tap.SetBinding(TapGestureRecognizer.CommandProperty, new Binding(nameof(PlaylistsViewModel.SelectPlaylistCommand), source: viewModel));
+        tap.SetBinding(TapGestureRecognizer.CommandParameterProperty, ".");
+        card.GestureRecognizers.Add(tap);
+        return card;
     }
 
     private static View BuildTrackRow(PlaylistsViewModel viewModel)
@@ -205,7 +371,7 @@ public sealed class PlaylistsPage : ContentPage
             }
         };
 
-        var title = new Label { FontSize = AppFontSizes.BodyBold, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
+        var title = new Label { FontSize = AppFontSizes.BodyBold, FontAttributes = AppFonts.Bold, LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 1 }
             .Bind(Label.TextProperty, nameof(PlaylistTrackItem.DisplayTitle))
             .AppThemeBinding(Label.TextColorProperty, AppColors.TextPrimaryLight, AppColors.TextPrimaryDark);
 
@@ -218,23 +384,26 @@ public sealed class PlaylistsPage : ContentPage
             {
                 b.SetBinding(Button.CommandProperty, new Binding(nameof(PlaylistsViewModel.MoveItemUpCommand), source: viewModel));
                 b.SetBinding(Button.CommandParameterProperty, ".");
+                ToolTipProperties.SetText(b, "Move scene up");
             });
         var downBtn = GlassTheme.IconButton("\u2193", AppFontSizes.Caption, 28)
             .Invoke(b =>
             {
                 b.SetBinding(Button.CommandProperty, new Binding(nameof(PlaylistsViewModel.MoveItemDownCommand), source: viewModel));
                 b.SetBinding(Button.CommandParameterProperty, ".");
+                ToolTipProperties.SetText(b, "Move scene down");
             });
-        var removeBtn = GlassTheme.IconButton("\u2715", AppFontSizes.Caption, 28)
+        var removeBtn = GlassTheme.DangerIconButton("\u2715", AppFontSizes.Caption, 28)
             .Invoke(b =>
             {
                 b.SetBinding(Button.CommandProperty, new Binding(nameof(PlaylistsViewModel.RemoveItemCommand), source: viewModel));
                 b.SetBinding(Button.CommandParameterProperty, ".");
+                ToolTipProperties.SetText(b, "Remove scene from playlist");
             });
 
         var row = new Border
         {
-            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassFooterRadius },
             Margin = new Thickness(0, 3),
             Padding = new Thickness(10, 8),
             Content = new Grid
@@ -267,14 +436,24 @@ public sealed class PlaylistsPage : ContentPage
         return row;
     }
 
+    private void OnAudioPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AudioService.CurrentTrack))
+            MainThread.BeginInvokeOnMainThread(() => UpdateBottomReserves(_masterPane));
+    }
+
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        _audioService.PropertyChanged -= OnAudioPropertyChanged;
+        _audioService.PropertyChanged += OnAudioPropertyChanged;
+        UpdateBottomReserves(_masterPane);
         await _viewModel.InitializeAsync();
     }
 
     protected override void OnDisappearing()
     {
+        _audioService.PropertyChanged -= OnAudioPropertyChanged;
         _viewModel.Cleanup();
         base.OnDisappearing();
     }

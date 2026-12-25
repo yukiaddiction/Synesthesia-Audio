@@ -15,6 +15,8 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     private readonly IDialogService _dialog;
     private readonly ILogger<PlaylistsViewModel> _logger;
 
+    public DiscreetModeService DiscreetMode => _discreetMode;
+
     public ObservableCollection<UserPlaylist> Playlists { get; } = new();
     public ObservableCollection<PlaylistTrackItem> SelectedItems { get; } = new();
 
@@ -22,12 +24,14 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
     [NotifyPropertyChangedFor(nameof(HasSelectedPlaylist))]
     [NotifyPropertyChangedFor(nameof(SelectedPlaylistTitle))]
     [NotifyPropertyChangedFor(nameof(SelectedPlaylistSummary))]
+    [NotifyPropertyChangedFor(nameof(SelectedPlaylistContainsNsfw))]
     private UserPlaylist? _selectedPlaylist;
 
     public bool HasSelectedPlaylist => SelectedPlaylist != null;
     public bool HasPlaylists => Playlists.Count > 0;
     public string SelectedPlaylistTitle => SelectedPlaylist?.Name ?? "Pick a playlist";
     public string SelectedPlaylistSummary => SelectedPlaylist?.SummaryText ?? string.Empty;
+    public bool SelectedPlaylistContainsNsfw => SelectedPlaylist?.ContainsNsfw == true;
 
     public PlaylistsViewModel(
         PlaylistService playlistService,
@@ -88,6 +92,7 @@ public sealed partial class PlaylistsViewModel : BaseViewModel
         }
         OnPropertyChanged(nameof(SelectedPlaylistTitle));
         OnPropertyChanged(nameof(SelectedPlaylistSummary));
+        OnPropertyChanged(nameof(SelectedPlaylistContainsNsfw));
     }
 
     [RelayCommand]

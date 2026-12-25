@@ -36,7 +36,7 @@ public class AlbumCardView : Border
 
         var rating = new Border
         {
-            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+            StrokeShape = new RoundRectangle { CornerRadius = 6 },
             StrokeThickness = 0,
             Padding = new Thickness(8, 3),
             HorizontalOptions = LayoutOptions.Start,
@@ -57,7 +57,7 @@ public class AlbumCardView : Border
 
         var allAge = new Border
         {
-            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+            StrokeShape = new RoundRectangle { CornerRadius = 6 },
             StrokeThickness = 0,
             Padding = new Thickness(8, 3),
             HorizontalOptions = LayoutOptions.Start,
@@ -99,10 +99,10 @@ public class AlbumCardView : Border
         // Otherwise a work whose metadata couldn't be fetched looks identical to a complete one.
         var pendingBadge = new Border
         {
-            BackgroundColor = AppColors.WarningDark,
+            BackgroundColor = AppColors.CoverBadgeFill,
             Padding = new Thickness(7, 2),
-            StrokeThickness = 0,
-            StrokeShape = new RoundRectangle { CornerRadius = AppLayout.GlassChipRadius },
+            StrokeThickness = 1,
+            StrokeShape = new RoundRectangle { CornerRadius = 6 },
             HorizontalOptions = LayoutOptions.End,
             VerticalOptions = LayoutOptions.End,
             Margin = new Thickness(10),
@@ -113,9 +113,10 @@ public class AlbumCardView : Border
                 FontSize = AppFontSizes.Overline,
                 FontAttributes = AppFonts.Bold,
                 CharacterSpacing = 0.8,
-                TextColor = AppColors.BackgroundDark
+                TextColor = AppColors.PrimaryDark
             }
         }
+        .AppThemeBinding(Border.StrokeProperty, new SolidColorBrush(AppColors.GlassStrokeDashedLight), new SolidColorBrush(AppColors.GlassStrokeDashedDark))
         .Bind(VisualElement.IsVisibleProperty, nameof(WorkMetadata.NeedsMetadataRefresh));
 
         cover.Children.Add(rating);

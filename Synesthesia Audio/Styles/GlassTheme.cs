@@ -81,6 +81,58 @@ public static class GlassTheme
         }.GlassSoft();
     }
 
+    /// <summary>
+    /// Flat recessed badge for read-only metadata (encoding, product ID, genre tags). Visually distinct from
+    /// interactive pill buttons (no specular rim, smaller radius) so passive facts are never mistaken for buttons.
+    /// </summary>
+    public static Border MetaTag(View content)
+    {
+        return new Border
+        {
+            StrokeShape = new RoundRectangle { CornerRadius = 6 },
+            StrokeThickness = 0,
+            Padding = new Thickness(8, 3),
+            Content = content
+        }.GlassRecessed(withStroke: false);
+    }
+
+    public static Border MetaTag(string text)
+    {
+        var label = new Label
+        {
+            Text = text,
+            FontSize = AppFontSizes.Caption,
+            VerticalOptions = LayoutOptions.Center,
+            LineBreakMode = LineBreakMode.TailTruncation,
+            MaxLines = 1
+        }
+        .AppThemeBinding(Label.TextColorProperty, AppColors.TextSecondaryLight, AppColors.TextSecondaryDark);
+
+        return MetaTag(label);
+    }
+
+    public static BoxView HairlineHorizontal(Thickness? margin = null)
+    {
+        return new BoxView
+        {
+            HeightRequest = 1,
+            Margin = margin ?? new Thickness(0, 6)
+        }
+        .AppThemeBinding(BoxView.ColorProperty, AppColors.GlassStrokeEdgeLight, AppColors.GlassStrokeEdgeDark);
+    }
+
+    public static BoxView HairlineVertical(double height = 22, Thickness? margin = null)
+    {
+        return new BoxView
+        {
+            WidthRequest = 1,
+            HeightRequest = height,
+            VerticalOptions = LayoutOptions.Center,
+            Margin = margin ?? new Thickness(4, 0)
+        }
+        .AppThemeBinding(BoxView.ColorProperty, AppColors.GlassStrokeEdgeLight, AppColors.GlassStrokeEdgeDark);
+    }
+
     /// <summary>Round glass tile holding a glyph; the app's only mark, reused by the rail and the flyout.</summary>
     public static Border BrandMark(string glyph, double size = 40, double fontSize = 18)
     {
@@ -145,6 +197,44 @@ public static class GlassTheme
 
         return button.GlassPill(accent);
     }
+
+    /// <summary>
+    /// Reserved exclusively for destructive actions (Delete, Reset Cache, Remove, Stop/Clear Queue).
+    /// Never use for harmless Cancel buttons.
+    /// </summary>
+    public static Button DangerPill(string text, double fontSize, double height = AppLayout.GlassBarButtonSize)
+    {
+        var button = new Button
+        {
+            Text = text,
+            FontSize = fontSize,
+            FontAttributes = AppFonts.Bold,
+            HeightRequest = height,
+            MinimumHeightRequest = height,
+            MinimumWidthRequest = 0,
+            Padding = new Thickness(14, 0),
+            CornerRadius = (int)(height / 2)
+        };
+
+        return button.GlassDangerPill();
+    }
+
+    public static Button DangerIconButton(string glyph, double fontSize = 14, double size = 32)
+    {
+        var button = new Button
+        {
+            Text = glyph,
+            FontSize = fontSize,
+            WidthRequest = size,
+            HeightRequest = size,
+            MinimumWidthRequest = size,
+            MinimumHeightRequest = size,
+            Padding = 0,
+            CornerRadius = (int)(size / 2)
+        };
+
+        return button.GlassDangerPill();
+    }
 }
 
 public static class GlassExtensions
@@ -194,6 +284,28 @@ public static class GlassExtensions
 
         if (elevated)
             border.Shadow = GlassTheme.Elevation();
+
+        return border;
+    }
+
+    /// <summary>Recessed grouping well for passive spec grids, segmented capsules, and grouped sub-cards.</summary>
+    public static TBorder GlassRecessed<TBorder>(this TBorder border, bool withStroke = true)
+        where TBorder : Border
+    {
+        border.StrokeThickness = withStroke ? 1 : 0;
+
+        border.AppThemeBinding(
+            VisualElement.BackgroundColorProperty,
+            AppColors.GlassRecessedLight,
+            AppColors.GlassRecessedDark);
+
+        if (withStroke)
+        {
+            border.AppThemeBinding(
+                Border.StrokeProperty,
+                StrokeEdgeLightBrush,
+                StrokeEdgeDarkBrush);
+        }
 
         return border;
     }
@@ -286,6 +398,23 @@ public static class GlassExtensions
             button.AppThemeBinding(Button.BorderColorProperty, AppColors.GlassStrokeEdgeLight, AppColors.GlassStrokeEdgeDark);
         }
 
+        return ApplyInteractiveVisualStates(button);
+    }
+
+    public static TButton GlassDangerPill<TButton>(this TButton button)
+        where TButton : Button
+    {
+        button.BorderWidth = 1;
+        button.AppThemeBinding(Button.TextColorProperty, AppColors.DangerTextLight, AppColors.DangerTextDark);
+        button.AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.DangerBgLight, AppColors.DangerBgDark);
+        button.AppThemeBinding(Button.BorderColorProperty, AppColors.DangerStrokeLight, AppColors.DangerStrokeDark);
+
+        return ApplyInteractiveVisualStates(button);
+    }
+
+    private static TButton ApplyInteractiveVisualStates<TButton>(TButton button)
+        where TButton : Button
+    {
         var group = new VisualStateGroup { Name = "CommonStates" };
         var normal = new VisualState { Name = "Normal" };
         normal.Setters.Add(new Setter { Property = VisualElement.OpacityProperty, Value = 1.0 });

@@ -46,13 +46,18 @@ public partial class MainViewModel : BaseViewModel, IDisposable
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasActiveSecondaryFilters))]
+    [NotifyPropertyChangedFor(nameof(ClearFiltersButtonText))]
     private string _searchText = string.Empty;
 
     [ObservableProperty]
     private string _selectedFilter = FilterAllAge;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SortButtonLabel))]
     private string _sortOption = "Title A-Z";
+
+    public string SortButtonLabel => $"Sort: {SortOption}";
 
     private static readonly string[] SortOptions =
     {
@@ -61,14 +66,36 @@ public partial class MainViewModel : BaseViewModel, IDisposable
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SourceFilterLabel))]
+    [NotifyPropertyChangedFor(nameof(HasActiveSecondaryFilters))]
+    [NotifyPropertyChangedFor(nameof(ClearFiltersButtonText))]
     private string _selectedSourceFilter = "All";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusFilterLabel))]
+    [NotifyPropertyChangedFor(nameof(HasActiveSecondaryFilters))]
+    [NotifyPropertyChangedFor(nameof(ClearFiltersButtonText))]
     private string _selectedStatusFilter = "All";
 
     public string SourceFilterLabel => SelectedSourceFilter == "All" ? "Source: All" : $"Source: {SelectedSourceFilter}";
     public string StatusFilterLabel => SelectedStatusFilter == "All" ? "Status: All" : $"Status: {SelectedStatusFilter}";
+
+    public int ActiveSecondaryFilterCount =>
+        (SelectedSourceFilter != "All" ? 1 : 0) +
+        (SelectedStatusFilter != "All" ? 1 : 0) +
+        (!string.IsNullOrWhiteSpace(SearchText) ? 1 : 0);
+
+    public bool HasActiveSecondaryFilters => ActiveSecondaryFilterCount > 0;
+
+    public string ClearFiltersButtonText => $"Clear ({ActiveSecondaryFilterCount})";
+
+    [RelayCommand]
+    private void ClearSecondaryFilters()
+    {
+        SelectedSourceFilter = "All";
+        SelectedStatusFilter = "All";
+        SearchText = string.Empty;
+        ApplyFilters();
+    }
 
     private static readonly string[] SourceFilterOptions =
     {
@@ -95,10 +122,82 @@ public partial class MainViewModel : BaseViewModel, IDisposable
 
     public bool HasSelectedWork => SelectedWork != null;
 
-    partial void OnSelectedWorkChanged(WorkMetadata? value) => OnPropertyChanged(nameof(HasSelectedWork));
-
     [RelayCommand]
     private void SelectWork(WorkMetadata? work) => SelectedWork = work;
+
+    public string SelectedWorkPlayButtonText
+    {
+        get
+        {
+            if (SelectedWork == null) return "\u25B7 Play";
+            var progress = _workProgressService.GetProgress(SelectedWork.FolderPath);
+            return progress?.HasResumePoint == true ? "\u25B7 Resume" : "\u25B7 Play";
+        }
+    }
+
+    public string SelectedWorkStatusText =>
+        SelectedWork == null
+            ? string.Empty
+            : _workProgressService.GetStatus(SelectedWork.FolderPath) switch
+            {
+                WorkPlayStatus.Completed => "Completed",
+                WorkPlayStatus.InProgress => "In progress",
+                _ => "Unplayed"
+            };
+
+    public bool SelectedWorkHasExtras => SelectedWork?.HasExtras == true;
+
+    public string SelectedWorkExtrasButtonText =>
+        SelectedWork?.HasExtras == true ? $"Extras ({SelectedWork.ExtrasCount})" : "No Extras";
+
+    partial void OnSelectedWorkChanged(WorkMetadata? value)
+    {
+        OnPropertyChanged(nameof(HasSelectedWork));
+        OnPropertyChanged(nameof(SelectedWorkPlayButtonText));
+        OnPropertyChanged(nameof(SelectedWorkStatusText));
+        OnPropertyChanged(nameof(SelectedWorkHasExtras));
+        OnPropertyChanged(nameof(SelectedWorkExtrasButtonText));
+    }
+
+    [RelayCommand]
+    private async Task PlayWorkAsync(WorkMetadata? work)
+    {
+        if (work == null) return;
+        if (work.IsNsfw && DiscreetMode.IsR18LockedNow)
+        {
+            if (!await DiscreetMode.EnsureR18UnlockedAsync("Authenticate to play this R-18 work"))
+                return;
+        }
+
+        var tracks = work.SubAlbums.SelectMany(sa => sa.Tracks).ToList();
+        foreach (var t in tracks)
+        {
+            t.CoverImagePath = work.CoverImagePath;
+            t.VoiceActors = work.VA;
+            t.IsNsfw = work.IsNsfw;
+            t.WorkFolderPath = work.FolderPath;
+        }
+
+        var progress = _workProgressService.GetProgress(work.FolderPath);
+        Track? target = null;
+        double startSec = 0;
+
+        if (progress?.HasResumePoint == true)
+        {
+            target = tracks.FirstOrDefault(t => string.Equals(t.FilePath, progress.LastTrackFilePath, StringComparison.OrdinalIgnoreCase));
+            if (target != null) startSec = progress.PositionSeconds;
+        }
+
+        target ??= tracks.FirstOrDefault();
+        if (target == null)
+        {
+            await OpenAlbumAsync(work);
+            return;
+        }
+
+        _audioService.SetCurrentAlbumFolderPath(work.FolderPath);
+        _audioService.PlayTrackAtPosition(target, tracks, startSec);
+    }
 
     public bool IsScanStatusVisible => IsScanning;
 

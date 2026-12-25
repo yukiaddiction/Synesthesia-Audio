@@ -122,4 +122,16 @@ public static class AppColors
     public static readonly Color VignetteDark = Color.FromArgb("#A60B1C2B");
     public static readonly Color MoteLight = Color.FromArgb("#458CC8");
     public static readonly Color MoteDark = Color.FromArgb("#DAEEF1");
+
+    // Recessed glass wells for passive metadata grids, segmented capsules, and grouped sub-sections.
+    public static readonly Color GlassRecessedLight = Color.FromArgb("#A6DFEBF7");
+    public static readonly Color GlassRecessedDark = Color.FromArgb("#6B0B1C2B");
+
+    // Subtle crimson strokes paired with DangerBg for destructive actions (never used for harmless Cancel buttons).
+    public static readonly Color DangerStrokeLight = Color.FromArgb("#4DC1121F");
+    public static readonly Color DangerStrokeDark = Color.FromArgb("#6BFF6B6B");
+
+    // Dashed/muted border tone for unavailable or read-only capability cues.
+    public static readonly Color GlassStrokeDashedLight = Color.FromArgb("#66458CC8");
+    public static readonly Color GlassStrokeDashedDark = Color.FromArgb("#5C84C6DF");
 }

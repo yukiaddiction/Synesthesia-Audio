@@ -80,6 +80,7 @@ public sealed class PinPromptPage : ContentPage
 
         fields.Children.Add(_errorLabel);
 
+        // Cancel is neutral glass (never danger red); confirm/unlock is the single primary accent button.
         var actions = new Grid
         {
             ColumnDefinitions = Columns.Define(Star, Star),
@@ -87,11 +88,8 @@ public sealed class PinPromptPage : ContentPage
             Margin = new Thickness(0, 8, 0, 0),
             Children =
             {
-                new Button { Text = "Cancel", HeightRequest = AppLayout.ButtonHeightDefault, CornerRadius = 22, BorderWidth = 1 }
+                GlassTheme.PillButton("Cancel", AppFontSizes.BodyBold, accent: false, height: AppLayout.ButtonHeightDefault)
                     .Column(0)
-                    .AppThemeBinding(Button.TextColorProperty, AppColors.DangerTextLight, AppColors.DangerTextDark)
-                    .AppThemeBinding(VisualElement.BackgroundColorProperty, AppColors.DangerBgLight, AppColors.DangerBgDark)
-                    .AppThemeBinding(Button.BorderColorProperty, Colors.Transparent, Colors.Transparent)
                     .Invoke(btn => btn.Clicked += OnCancelClicked),
 
                 GlassTheme.PillButton(requireConfirmation ? "Save PIN" : "Unlock", AppFontSizes.BodyBold, accent: true, height: AppLayout.ButtonHeightDefault)
